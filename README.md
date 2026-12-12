@@ -1,8 +1,8 @@
 # Medida Diaria
 
-[![AWS Amplify](https://img.shields.io/badge/Deploy-AWS%20Amplify-orange?logo=aws&logoColor=white)](https://aws.amazon.com/amplify/)
+[![AWS Amplify](https://img.shields.io/badge/Deploy-AWS%20Amplify-orange?logo=aws&logoColor=white)](https://aws.amazon.com/amplify/) [![Built with AWS](https://img.shields.io/badge/Built%20with-AWS-232F3E?logo=amazonaws&logoColor=white)](https://aws.amazon.com/)
 
-**Demo de portfolio:** app web para registrar y consultar mediciones de presión arterial, glucosa y peso. Cada cuenta tiene su propio espacio de datos y puede revisar un historial en lista o gráfico.
+**Demo de portfolio hecha con AWS Amplify:** app web para registrar y consultar mediciones de presión arterial, glucosa y peso. Cada cuenta tiene su propio espacio de datos y puede revisar un historial en lista o gráfico.
 
 > **Aviso:** Es una app de prueba. Los datos pueden borrarse sin aviso, así que no cargues mediciones reales.
 
@@ -21,12 +21,15 @@
 - Modo claro y oscuro.
 - PWA instalable. La interfaz puede abrir sin conexión luego de la primera carga; consultar o guardar mediciones requiere conexión.
 
-## Tecnologías y hosting
+## Hecho con AWS
+
+[**AWS Amplify Gen 3**](https://aws.amazon.com/amplify/) reúne los servicios de la demo: hosting del frontend, autenticación de usuarios por email y contraseña (incluye verificación y recuperación) y backend conectado a una base PostgreSQL.
+
+## Tecnologías
 
 - Frontend: JavaScript y Vite.
-- Hosting y backend: [AWS Amplify Gen 3](https://aws.amazon.com/amplify/).
+- Backend y hosting: AWS Amplify Gen 3.
 - Base de datos: PostgreSQL.
-- Autenticación: email y contraseña, verificación de email y recuperación de contraseña.
 - PWA: Web App Manifest y service worker.
 
 ## Ejecutar localmente
