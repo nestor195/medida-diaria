@@ -21,6 +21,10 @@ busca las suscripciones en la base y envía el aviso con las claves VAPID.
    Las suscripciones que el servicio de push da por vencidas (404/410) se borran
    de la tabla, así no se reintentan todos los días.
 
+   El aviso va con urgencia **alta** y una hora de vida útil. Con urgencia normal
+   Android retiene el aviso mientras el teléfono está dormido y lo muestra horas
+   después: un recordatorio de las 21:00 tiene que sonar a las 21:00.
+
 El modo programado no se puede alcanzar por HTTP: la Function URL es pública y
 solo atiende la prueba de un endpoint puntual.
 

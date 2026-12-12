@@ -22,6 +22,11 @@ const ORIGEN = APP_ORIGIN || '*';
 /* Un recordatorio diario no sirve si llega al día siguiente: una hora de vida. */
 const TTL_RECORDATORIO = 60 * 60;
 
+/* Urgencia alta a propósito: con urgencia normal Android retiene el aviso
+   mientras el teléfono está dormido y lo muestra horas después, cuando lo
+   despertás. Un recordatorio a las 21:00 tiene que sonar a las 21:00. */
+const URGENCIA_RECORDATORIO = 'high';
+
 setVapidDetails(
   VAPID_SUBJECT || 'mailto:contacto@example.com',
   VAPID_PUBLIC_KEY,
@@ -92,7 +97,7 @@ async function enviarRecordatorios() {
       const respuesta = await sendNotification(
         { endpoint: fila.endpoint, keys: { p256dh: fila.p256dh_key, auth: fila.auth_key } },
         JSON.stringify(AVISO_RECORDATORIO),
-        { TTL: TTL_RECORDATORIO, urgency: 'normal' }
+        { TTL: TTL_RECORDATORIO, urgency: URGENCIA_RECORDATORIO }
       );
       resumen.aceptadas += 1;
       resumen.detalle.push({ id: fila.id, estado: 'enviada', status: respuesta.statusCode });
