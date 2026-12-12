@@ -198,7 +198,7 @@ textarea { resize: vertical; }
 .menu-item.danger { color: var(--alert); }
 
 .tabs {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
   background: var(--bg-soft); padding: 4px; border-radius: 12px; margin-bottom: 14px;
 }
 .tab {
@@ -382,3 +382,34 @@ textarea { resize: vertical; }
 .chart-legend span { display: inline-flex; align-items: center; }
 .chart-legend i { width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; display: inline-block; }
 
+/* ---------- ajustes: notificaciones push ---------- */
+.switch-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 2px 0 12px;
+}
+.switch-text { min-width: 0; }
+.switch-title { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+.switch { position: relative; display: inline-flex; flex: none; cursor: pointer; }
+.switch input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.switch-track {
+  width: 50px; height: 30px; border-radius: 999px;
+  background: var(--bg-soft); border: 1px solid var(--border);
+  transition: background .18s ease, border-color .18s ease;
+  display: inline-block; position: relative;
+}
+.switch-track::after {
+  content: ''; position: absolute; top: 3px; left: 3px;
+  width: 22px; height: 22px; border-radius: 50%;
+  background: var(--surface); border: 1px solid var(--border);
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .28);
+  transition: transform .18s ease;
+}
+.switch input:checked + .switch-track { background: var(--primary); border-color: var(--primary); }
+.switch input:checked + .switch-track::after { transform: translateX(20px); border-color: transparent; }
+.switch input:focus-visible + .switch-track { box-shadow: 0 0 0 3px var(--primary-soft); }
+.switch input:disabled { cursor: default; }
+.switch input:disabled + .switch-track { opacity: .5; }
+.push-help { margin: 0 0 14px; }
+#push-estado.estado-ok { color: var(--ok); }
+#push-estado.estado-alerta { color: var(--warn); }
+#push-estado.estado-error { color: var(--alert); }

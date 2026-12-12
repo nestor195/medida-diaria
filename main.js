@@ -6,7 +6,7 @@ import './styles.css';
    Presión arterial, glucosa y peso, por usuario (RLS en Postgres).
    ============================================================ */
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 const backendUrl = process.env.AMPLIFY_BACKEND_URL || '';
 const publishableKey = process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY || '';
@@ -167,6 +167,7 @@ async function mostrarApp(email) {
   await cargarTipos();
   prepararFormulario();
   await cargarHistorial();
+  await actualizarPush();
 }
 
 async function cargarTipos() {
@@ -712,7 +713,176 @@ function alternarTema() {
   guardarClave(CLAVE_TEMA, nuevo);
 }
 
+/* ---------------- notificaciones push ---------------- */
+
+const VAPID_PUBLIC_KEY = process.env.VITE_VAPID_PUBLIC_KEY || '';
+const PUSH_API_URL = process.env.VITE_PUSH_API_URL || '';
+
+const push = { estado: 'revisando', sub: null };
+
+function pushSoportado() {
+  return (
+    'serviceWorker' in navigator &&
+    'PushManager' in window &&
+    'Notification' in window &&
+    !!VAPID_PUBLIC_KEY &&
+    !!PUSH_API_URL
+  );
+}
+
+/* La clave VAPID viaja en base64url; el navegador la quiere como bytes. */
+function base64UrlABytes(base64Url) {
+  const relleno = '='.repeat((4 - (base64Url.length % 4)) % 4);
+  const base64 = (base64Url + relleno).replace(/-/g, '+').replace(/_/g, '/');
+  const binario = atob(base64);
+  const bytes = new Uint8Array(binario.length);
+  for (let i = 0; i < binario.length; i += 1) bytes[i] = binario.charCodeAt(i);
+  return bytes;
+}
+
+async function suscripcionActual() {
+  if (!pushSoportado()) return null;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    return await reg.pushManager.getSubscription();
+  } catch (e) {
+    return null;
+  }
+}
+
+/* Guarda (o refresca) la suscripción del navegador en la base, ligada al usuario. */
+async function guardarSuscripcion(sub) {
+  const json = sub.toJSON();
+  const fila = {
+    endpoint: json.endpoint,
+    p256dh_key: json.keys.p256dh,
+    auth_key: json.keys.auth,
+    user_agent: String(navigator.userAgent || '').slice(0, 200),
+  };
+  await backend.from('push_subscriptions').delete().eq('endpoint', fila.endpoint);
+  const { error } = await backend.from('push_subscriptions').insert(fila);
+  return error || null;
+}
+
+function pintarPush() {
+  const toggle = $('push-toggle');
+  const estado = $('push-estado');
+  const prueba = $('push-test');
+  if (!toggle || !estado || !prueba) return;
+  const textos = {
+    activado: ['Activadas en este dispositivo.', 'estado-ok'],
+    desactivado: ['Desactivadas.', ''],
+    bloqueado: ['Bloqueadas por el navegador. Habilitalas en los ajustes del sitio.', 'estado-error'],
+    'no-soportado': ['Este navegador no admite notificaciones push.', 'estado-alerta'],
+    'sin-permiso': ['No diste permiso para mostrar notificaciones.', 'estado-alerta'],
+    revisando: ['Revisando el estado...', ''],
+  };
+  const par = textos[push.estado] || textos.revisando;
+  estado.textContent = par[0];
+  estado.className = 'small muted ' + par[1];
+  toggle.checked = push.estado === 'activado';
+  toggle.disabled = push.estado === 'no-soportado' || push.estado === 'bloqueado';
+  prueba.disabled = push.estado !== 'activado';
+}
+
+async function actualizarPush() {
+  if (!pushSoportado()) {
+    push.estado = 'no-soportado';
+    return pintarPush();
+  }
+  if (Notification.permission === 'denied') {
+    push.estado = 'bloqueado';
+    return pintarPush();
+  }
+  const sub = await suscripcionActual();
+  push.sub = sub;
+  push.estado = sub ? 'activado' : 'desactivado';
+  pintarPush();
+  if (sub) {
+    const error = await guardarSuscripcion(sub);
+    if (error) {
+      say($('push-msg'), 'No se pudo guardar la suscripción en la base: ' + (error.message || error.code || 'error'), 'err');
+    }
+  }
+}
+
+async function activarPush() {
+  say($('push-msg'), '');
+  if (!pushSoportado()) return pintarPush();
+  try {
+    const permiso = await Notification.requestPermission();
+    if (permiso !== 'granted') {
+      push.estado = permiso === 'denied' ? 'bloqueado' : 'sin-permiso';
+      return pintarPush();
+    }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlABytes(VAPID_PUBLIC_KEY),
+      });
+    }
+    const error = await guardarSuscripcion(sub);
+    push.sub = sub;
+    push.estado = 'activado';
+    pintarPush();
+    if (error) {
+      say($('push-msg'), 'El navegador quedó suscripto pero no se pudo guardar en la base: ' + (error.message || error.code || 'error'), 'err');
+    } else {
+      say($('push-msg'), 'Listo, activadas en este dispositivo.', 'ok');
+    }
+  } catch (e) {
+    push.estado = 'desactivado';
+    pintarPush();
+    say($('push-msg'), 'No se pudieron activar: ' + (e && e.message ? e.message : 'error del navegador'), 'err');
+  }
+}
+
+async function desactivarPush() {
+  say($('push-msg'), '');
+  const sub = push.sub || (await suscripcionActual());
+  try {
+    if (sub) {
+      await backend.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+      await sub.unsubscribe();
+    }
+    push.sub = null;
+    push.estado = 'desactivado';
+    pintarPush();
+    say($('push-msg'), 'Desactivadas en este dispositivo.', 'ok');
+  } catch (e) {
+    say($('push-msg'), 'No se pudieron desactivar: ' + (e && e.message ? e.message : 'error'), 'err');
+  }
+}
+
+async function enviarPruebaPush() {
+  const sub = push.sub || (await suscripcionActual());
+  if (!sub) return say($('push-msg'), 'Primero activá las notificaciones.', 'err');
+  const boton = $('push-test');
+  boton.disabled = true;
+  say($('push-msg'), 'Enviando la prueba...');
+  try {
+    const respuesta = await fetch(PUSH_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: sub.endpoint }),
+    });
+    const datos = await respuesta.json().catch(() => ({}));
+    if (respuesta.ok && datos.sent) {
+      say($('push-msg'), 'El servicio de push aceptó la notificación (' + datos.status + '). Debería llegarte en unos segundos.', 'ok');
+    } else {
+      say($('push-msg'), 'No se pudo enviar: ' + (datos.error || ('error ' + respuesta.status)), 'err');
+    }
+  } catch (e) {
+    say($('push-msg'), 'No se pudo enviar: no hay conexión con el servidor de notificaciones.', 'err');
+  } finally {
+    boton.disabled = push.estado !== 'activado';
+  }
+}
+
 /* ---------------- eventos ---------------- */
+
 
 function esMailSinVerificar(error) {
   const code = String((error && (error.code || error.status || error.message)) || '').toLowerCase();
@@ -747,7 +917,9 @@ function cambiarTab(tab) {
   $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $('pane-registro').classList.toggle('active', tab === 'registro');
   $('pane-historial').classList.toggle('active', tab === 'historial');
+  $('pane-ajustes').classList.toggle('active', tab === 'ajustes');
   if (tab === 'historial') cargarHistorial();
+  if (tab === 'ajustes') actualizarPush();
 }
 
 function conectarEventos() {
@@ -874,6 +1046,13 @@ function conectarEventos() {
   });
 
   $('theme-btn').addEventListener('click', alternarTema);
+
+  // ajustes: notificaciones
+  $('push-toggle').addEventListener('change', (e) => {
+    if (e.target.checked) activarPush();
+    else desactivarPush();
+  });
+  $('push-test').addEventListener('click', enviarPruebaPush);
 
   // tabs
   $$('.tab').forEach((b) => b.addEventListener('click', () => cambiarTab(b.dataset.tab)));

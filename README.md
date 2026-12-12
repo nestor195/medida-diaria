@@ -20,10 +20,11 @@
 - Edición y eliminación de mediciones.
 - Modo claro y oscuro.
 - PWA instalable. La interfaz puede abrir sin conexión luego de la primera carga; consultar o guardar mediciones requiere conexión.
+- Notificaciones push: se activan por navegador en la pestaña Ajustes, con un botón para enviarse una notificación de prueba.
 
 ## Hecho con AWS
 
-[**AWS Amplify Gen 3**](https://aws.amazon.com/amplify/) reúne los servicios de la demo: hosting del frontend, autenticación de usuarios por email y contraseña (incluye verificación y recuperación) y backend conectado a una base PostgreSQL.
+[**AWS Amplify Gen 3**](https://aws.amazon.com/amplify/) reúne los servicios de la demo: hosting del frontend, autenticación de usuarios por email y contraseña (incluye verificación y recuperación) y backend conectado a una base PostgreSQL. Las notificaciones push las envía una función AWS Lambda (`push-server/`), porque firmar un Web Push necesita un servidor.
 
 ## Tecnologías
 
@@ -42,11 +43,13 @@ cd medida-diaria
 npm install
 ```
 
-Vite usa `AMPLIFY_BACKEND_URL` y `AMPLIFY_BACKEND_PUBLISHABLE_KEY` durante el build. Para ejecutar contra un backend, configurá ambas variables con valores de tu propio entorno de Amplify. No guardes claves ni credenciales en el repositorio.
+Vite usa `AMPLIFY_BACKEND_URL` y `AMPLIFY_BACKEND_PUBLISHABLE_KEY` durante el build. Para las notificaciones usa además `VITE_VAPID_PUBLIC_KEY` (clave pública VAPID) y `VITE_PUSH_API_URL` (URL de la función que envía). Para ejecutar contra un backend, configurá las variables con valores de tu propio entorno de Amplify. No guardes claves privadas ni credenciales en el repositorio.
 
 ```bash
 export AMPLIFY_BACKEND_URL='...'
 export AMPLIFY_BACKEND_PUBLISHABLE_KEY='...'
+export VITE_VAPID_PUBLIC_KEY='...'
+export VITE_PUSH_API_URL='...'
 npm run dev
 ```
 

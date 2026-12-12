@@ -2,7 +2,7 @@
    Guarda el shell de la app para que abra sin conexion y se actualice sola
    cuando hay una version nueva. La API vive en otro dominio: no se toca. */
 
-const VERSION = '2026-12-12.2';
+const VERSION = '2026-12-12.3';
 const CACHE = 'medida-diaria-' + VERSION;
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png'];
 
@@ -47,6 +47,47 @@ self.addEventListener('activate', (event) => {
           .map((key) => caches.delete(key))
       );
       await self.clients.claim();
+    })()
+  );
+});
+
+/* Notificaciones push: el aviso llega aunque la app este cerrada.
+   El payload es JSON: { title, body, url, tag }. */
+self.addEventListener('push', (event) => {
+  let datos = {};
+  try {
+    datos = event.data ? event.data.json() : {};
+  } catch (err) {
+    datos = { body: event.data ? event.data.text() : '' };
+  }
+
+  const titulo = datos.title || 'Medida Diaria';
+  const opciones = {
+    body: datos.body || 'Tenes una novedad en Medida Diaria.',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    tag: datos.tag || 'medida-diaria',
+    data: { url: datos.url || '/' },
+  };
+
+  event.waitUntil(self.registration.showNotification(titulo, opciones));
+});
+
+/* Al tocar la notificacion, abre la app (o enfoca la ventana que ya esta abierta). */
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const destino = (event.notification.data && event.notification.data.url) || '/';
+
+  event.waitUntil(
+    (async () => {
+      const ventanas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const ventana of ventanas) {
+        if (new URL(ventana.url).origin === self.location.origin) {
+          await ventana.focus();
+          return;
+        }
+      }
+      await self.clients.openWindow(destino);
     })()
   );
 });
