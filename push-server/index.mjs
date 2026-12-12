@@ -24,7 +24,11 @@ const backend = createClient(AMPLIFY_BACKEND_URL, {
   awsCredentialsProvider: fromNodeProviderChain(),
 });
 
-const CORS = {
+/* El CORS de la Function URL ya agrega Access-Control-Allow-Origin a cada
+   respuesta. Si la función agregara el suyo, el navegador recibiría el header
+   duplicado y rechazaría la respuesta entera. Por eso acá solo va el
+   Content-Type; el preflight lo contesta la Function URL. */
+const CORS_PREFLIGHT = {
   'Access-Control-Allow-Origin': ORIGEN,
   'Access-Control-Allow-Methods': 'POST,OPTIONS',
   'Access-Control-Allow-Headers': 'content-type',
@@ -34,14 +38,14 @@ const CORS = {
 function responder(codigo, cuerpo) {
   return {
     statusCode: codigo,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS },
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify(cuerpo),
   };
 }
 
 export const handler = async (event) => {
   const metodo = (event.requestContext && event.requestContext.http && event.requestContext.http.method) || event.httpMethod || 'POST';
-  if (metodo === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
+  if (metodo === 'OPTIONS') return { statusCode: 204, headers: CORS_PREFLIGHT, body: '' };
   if (metodo !== 'POST') return responder(405, { error: 'Método no permitido' });
 
   let cuerpo = {};

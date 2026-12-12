@@ -28,7 +28,11 @@ aviso con las claves VAPID.
 ## Desplegar
 
 La función necesita el permiso `amplifygen3:Connect` sobre el branch del backend
-y un Function URL público (`AuthType: NONE`). El paquete se arma con
+y un Function URL público (`AuthType: NONE`) con CORS configurado ahí mismo
+(`AllowOrigins: *`, `AllowMethods: POST`, `AllowHeaders: content-type`). El CORS
+lo resuelve la Function URL: la función no repite los headers de CORS en sus
+respuestas porque el navegador recibiría `Access-Control-Allow-Origin`
+duplicado y descartaría la respuesta. El paquete se arma con
 `npm install --omit=dev` en esta carpeta y se sube con
 `aws lambda update-function-code`.
 
