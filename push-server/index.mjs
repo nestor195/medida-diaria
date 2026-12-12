@@ -1,7 +1,14 @@
-/* Medida Diaria - envío de la notificación push de prueba.
-   Recibe POST { endpoint } desde la app, busca esa suscripción en la base y
-   manda el aviso firmado con las claves VAPID. Corre como AWS Lambda con
-   Function URL: la app es estática, así que el envío necesita un servidor. */
+/* Medida Diaria - envío de notificaciones push.
+   Corre como AWS Lambda con Function URL. Tiene dos modos:
+
+   1. Prueba manual (HTTP): la app manda POST { endpoint } y se le responde al
+      usuario puntual que tiene ese navegador suscripto.
+   2. Recordatorio diario (invocación programada): un evento sin HTTP y sin
+      endpoint (EventBridge Scheduler) dispara el aviso a todas las
+      suscripciones guardadas y devuelve un resumen de los envíos.
+
+   El modo programado nunca se alcanza por HTTP: la Function URL es pública y
+   solo atiende la prueba de un endpoint puntual. */
 
 import { sendNotification, setVapidDetails } from 'web-push';
 import { createClient } from '@aws-amplifygen3/backend-client-js';
@@ -11,6 +18,9 @@ const { AMPLIFY_BACKEND_URL, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT,
 
 const ESPERA_ENTRE_PRUEBAS_MS = 60 * 1000;
 const ORIGEN = APP_ORIGIN || '*';
+
+/* Un recordatorio diario no sirve si llega al día siguiente: una hora de vida. */
+const TTL_RECORDATORIO = 60 * 60;
 
 setVapidDetails(
   VAPID_SUBJECT || 'mailto:contacto@example.com',
@@ -43,7 +53,75 @@ function responder(codigo, cuerpo) {
   };
 }
 
+const AVISO_PRUEBA = {
+  title: 'Medida Diaria',
+  body: 'Notificación de prueba: si ves esto, las notificaciones funcionan.',
+  url: '/',
+  tag: 'medida-diaria-prueba',
+};
+
+const AVISO_RECORDATORIO = {
+  title: 'Medida Diaria',
+  body: 'Acordate de cargar tu medición de hoy.',
+  url: '/',
+  tag: 'medida-diaria-recordatorio',
+};
+
+/* Manda el recordatorio a todas las suscripciones guardadas. Las que el
+   servicio de push da por vencidas (404/410) se borran: ese navegador ya no
+   existe y no tiene sentido reintentar todos los días. */
+async function enviarRecordatorios() {
+  const { data: filas, error } = await backend
+    .from('push_subscriptions')
+    .select('id, endpoint, p256dh_key, auth_key')
+    .order('id', { ascending: true });
+
+  if (error) throw new Error('No se pudieron leer las suscripciones: ' + (error.message || 'error'));
+
+  const lista = filas || [];
+  const resumen = {
+    total: lista.length,
+    aceptadas: 0,
+    fallidas: 0,
+    borradas: 0,
+    detalle: [],
+  };
+
+  for (const fila of lista) {
+    try {
+      const respuesta = await sendNotification(
+        { endpoint: fila.endpoint, keys: { p256dh: fila.p256dh_key, auth: fila.auth_key } },
+        JSON.stringify(AVISO_RECORDATORIO),
+        { TTL: TTL_RECORDATORIO, urgency: 'normal' }
+      );
+      resumen.aceptadas += 1;
+      resumen.detalle.push({ id: fila.id, estado: 'enviada', status: respuesta.statusCode });
+    } catch (e) {
+      const codigo = e && e.statusCode;
+      if (codigo === 404 || codigo === 410) {
+        await backend.from('push_subscriptions').delete().eq('id', fila.id);
+        resumen.borradas += 1;
+        resumen.detalle.push({ id: fila.id, estado: 'borrada', status: codigo });
+      } else {
+        resumen.fallidas += 1;
+        resumen.detalle.push({ id: fila.id, estado: 'error', status: codigo || 0 });
+      }
+    }
+  }
+
+  return resumen;
+}
+
 export const handler = async (event) => {
+  const esHttp = Boolean(event && (event.requestContext || event.httpMethod));
+
+  /* Invocación programada (EventBridge Scheduler): no hay request HTTP. */
+  if (!esHttp) {
+    const resumen = await enviarRecordatorios();
+    console.log('recordatorio diario', JSON.stringify(resumen));
+    return { modo: 'recordatorio', ok: true, ...resumen };
+  }
+
   const metodo = (event.requestContext && event.requestContext.http && event.requestContext.http.method) || event.httpMethod || 'POST';
   if (metodo === 'OPTIONS') return { statusCode: 204, headers: CORS_PREFLIGHT, body: '' };
   if (metodo !== 'POST') return responder(405, { error: 'Método no permitido' });
@@ -74,17 +152,10 @@ export const handler = async (event) => {
     return responder(429, { error: 'Esperá un minuto antes de mandar otra prueba' });
   }
 
-  const aviso = {
-    title: 'Medida Diaria',
-    body: 'Notificación de prueba: si ves esto, las notificaciones funcionan.',
-    url: '/',
-    tag: 'medida-diaria-prueba',
-  };
-
   try {
     const respuesta = await sendNotification(
       { endpoint: fila.endpoint, keys: { p256dh: fila.p256dh_key, auth: fila.auth_key } },
-      JSON.stringify(aviso),
+      JSON.stringify(AVISO_PRUEBA),
       { TTL: 60, urgency: 'high' }
     );
     await backend.from('push_subscriptions').update({ last_test_at: new Date().toISOString() }).eq('id', fila.id);

@@ -2,18 +2,47 @@
 
 Función AWS Lambda que manda las notificaciones push de Medida Diaria. La app es
 estática (Vite), así que firmar un Web Push necesita un servidor: esta función
-recibe el pedido de prueba de la app, busca la suscripción en la base y envía el
-aviso con las claves VAPID.
+busca las suscripciones en la base y envía el aviso con las claves VAPID.
 
-## Qué hace
+## Los dos modos
 
-- `POST` con `{ "endpoint": "https://..." }` en el cuerpo.
-- Busca esa suscripción en `public.push_subscriptions` (con permisos de
-  `service_role`, firmando con el rol de la función).
-- Manda el aviso con `web-push`. Devuelve `{ sent: true, status: 201 }` cuando el
-  servicio de push lo acepta.
-- Si la suscripción venció (404/410), borra la fila. Si se pide otra prueba
-  dentro del mismo minuto, responde 429.
+1. **Prueba manual** (`POST` desde la app): recibe `{ "endpoint": "https://..." }`,
+   busca esa suscripción y le manda el aviso de prueba. Responde
+   `{ sent: true, status: 201 }` cuando el servicio de push lo acepta, 429 si se
+   pide otra prueba dentro del mismo minuto, y 410 si la suscripción venció.
+2. **Recordatorio diario** (invocación programada): cuando el evento **no** es un
+   request HTTP (lo dispara EventBridge Scheduler), manda el recordatorio a
+   **todas** las suscripciones guardadas y devuelve un resumen:
+
+   ```json
+   { "modo": "recordatorio", "ok": true, "total": 3, "aceptadas": 3, "fallidas": 0, "borradas": 0 }
+   ```
+
+   Las suscripciones que el servicio de push da por vencidas (404/410) se borran
+   de la tabla, así no se reintentan todos los días.
+
+El modo programado no se puede alcanzar por HTTP: la Function URL es pública y
+solo atiende la prueba de un endpoint puntual.
+
+## Programación diaria
+
+EventBridge Scheduler invoca la función con este payload:
+
+```json
+{ "task": "recordatorio" }
+```
+
+| Dato | Valor |
+| --- | --- |
+| Nombre | `medida-diaria-recordatorio-diario` |
+| Tipo | Programación periódica |
+| Expresión | `cron(0 21 * * ? *)` (todos los días a las 21:00) |
+| Zona horaria | `America/Argentina/Cordoba` |
+| Destino | Lambda `medida-diaria-push` |
+| Payload | `{"task":"recordatorio"}` |
+
+La función decide el modo por la forma del evento, así que el contenido del
+payload no cambia el comportamiento: sirve para identificarlo en los logs.
 
 ## Variables de entorno
 
@@ -28,13 +57,13 @@ aviso con las claves VAPID.
 ## Desplegar
 
 La función necesita el permiso `amplifygen3:Connect` sobre el branch del backend
-y un Function URL público (`AuthType: NONE`) con CORS configurado ahí mismo
-(`AllowOrigins: *`, `AllowMethods: POST`, `AllowHeaders: content-type`). El CORS
-lo resuelve la Function URL: la función no repite los headers de CORS en sus
-respuestas porque el navegador recibiría `Access-Control-Allow-Origin`
-duplicado y descartaría la respuesta. El paquete se arma con
+y un Function URL público (`AuthType: NONE`). El paquete se arma con
 `npm install --omit=dev` en esta carpeta y se sube con
 `aws lambda update-function-code`.
+
+El CORS lo pone la Function URL, no la función: si la función agregara
+`Access-Control-Allow-Origin`, el navegador recibiría el header duplicado y
+descartaría la respuesta entera.
 
 Después de desplegarla, la URL del Function URL se guarda en la app como
 `VITE_PUSH_API_URL` (`aws amplifygen3 var set VITE_PUSH_API_URL <url> --env production`)
