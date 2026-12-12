@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "Medida Diaria",
+  "short_name": "Medida",
+  "description": "Registro de mediciones de salud: presion arterial, glucosa y peso",
+  "lang": "es",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f6f8",
+  "theme_color": "#0f766e",
+  "categories": ["health", "medical", "lifestyle"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" }
+  ]
+}

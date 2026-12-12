@@ -1,0 +1,17 @@
+{
+  "name": "medida-diaria",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@aws-amplifygen3/backend-client-js": "latest"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}

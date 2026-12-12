@@ -1,0 +1,59 @@
+# Medida Diaria
+
+[![AWS Amplify](https://img.shields.io/badge/Deploy-AWS%20Amplify-orange?logo=aws&logoColor=white)](https://aws.amazon.com/amplify/)
+
+**Demo de portfolio:** app web para registrar y consultar mediciones de presión arterial, glucosa y peso. Cada cuenta tiene su propio espacio de datos y puede revisar un historial en lista o gráfico.
+
+> **Aviso:** Es una app de prueba. Los datos pueden borrarse sin aviso, así que no cargues mediciones reales.
+
+## Demo
+
+[medida-diaria.amplify.app](https://medida-diaria.amplify.app)
+
+## Qué incluye
+
+- Registro e inicio de sesión con email y contraseña, con verificación de email.
+- Recuperación de contraseña por email.
+- Mediciones de presión arterial (sistólica, diastólica y pulso opcional), glucosa (mg/dL) y peso.
+- Fecha, hora y observación por medición.
+- Historial filtrable por tipo y período, con vistas de lista y gráfico.
+- Edición y eliminación de mediciones.
+- Modo claro y oscuro.
+- PWA instalable. La interfaz puede abrir sin conexión luego de la primera carga; consultar o guardar mediciones requiere conexión.
+
+## Tecnologías y hosting
+
+- Frontend: JavaScript y Vite.
+- Hosting y backend: [AWS Amplify Gen 3](https://aws.amazon.com/amplify/).
+- Base de datos: PostgreSQL.
+- Autenticación: email y contraseña, verificación de email y recuperación de contraseña.
+- PWA: Web App Manifest y service worker.
+
+## Ejecutar localmente
+
+Requiere Node.js y npm.
+
+```bash
+git clone https://github.com/nestor195/medida-diaria.git
+cd medida-diaria
+npm install
+```
+
+Vite usa `AMPLIFY_BACKEND_URL` y `AMPLIFY_BACKEND_PUBLISHABLE_KEY` durante el build. Para ejecutar contra un backend, configurá ambas variables con valores de tu propio entorno de Amplify. No guardes claves ni credenciales en el repositorio.
+
+```bash
+export AMPLIFY_BACKEND_URL='...'
+export AMPLIFY_BACKEND_PUBLISHABLE_KEY='...'
+npm run dev
+```
+
+Para compilar y previsualizar la versión de producción:
+
+```bash
+npm run build
+npm run preview
+```
+
+## Alcance y advertencias
+
+Medida Diaria es una demo de portfolio, no un servicio clínico. No cargues datos personales ni mediciones reales. Los datos pueden borrarse sin aviso y no se garantiza su conservación o integridad. Los valores y colores de referencia son orientativos y no reemplazan la opinión de tu médico.
