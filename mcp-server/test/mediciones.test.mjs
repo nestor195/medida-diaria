@@ -252,6 +252,11 @@ test('un token rechazado se cuenta como sesión vencida, no como error raro', as
   await assert.rejects(() => leerMediciones(backend, {}), SesionInvalida);
 });
 
+test('una consulta que llega como anónima se cuenta como credencial inválida', async () => {
+  const backend = crearBackendConError({ code: '42501', message: 'permission denied for table mediciones' });
+  await assert.rejects(() => leerMediciones(backend, {}), /anónimo/);
+});
+
 test('un error de la base que no es de sesión se muestra tal cual', async () => {
   const backend = crearBackendConError({ code: '42P01', message: 'relation does not exist' });
   await assert.rejects(() => leerMediciones(backend, {}), /relation does not exist/);

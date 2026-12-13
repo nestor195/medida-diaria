@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { crearHandler, tokenDelPedido } from '../src/lambda.mjs';
+import { crearHandler, credencialDelPedido } from '../src/lambda.mjs';
 import { crearBackendFalso } from './ayudas/backend-falso.mjs';
 
 const CONFIG = {
@@ -104,14 +104,27 @@ test('un Authorization que no es Bearer tampoco entra', async () => {
   assert.equal(salida.statusCode, 401);
 });
 
-test('el token se lee del header, sin importar mayúsculas', async () => {
+test('la credencial se lee del header, sin importar mayúsculas', async () => {
   const { handler } = handlerDePrueba();
   const salida = await handler(
     evento({ cuerpo: pedidoInicial(), headers: { Authorization: 'Bearer token-de-prueba' } })
   );
 
   assert.notEqual(salida.statusCode, 401);
-  assert.equal(tokenDelPedido({ headers: { AUTHORIZATION: 'Bearer  abc123 ' } }), 'abc123');
+  const credencial = credencialDelPedido({ headers: { AUTHORIZATION: 'Bearer  abc123 ' } });
+  assert.equal(credencial.tipo, 'sesion', 'lo que no es un JWT se toma como sesión');
+  assert.equal(JSON.parse(credencial.valor)['__Host-amplifygen3.session_token'].value, 'abc123');
+});
+
+test('el header acepta la sesión durable y la distingue de un token', async () => {
+  const sesion = JSON.stringify({ '__Host-amplifygen3.session_token': { value: 'sesion-de-prueba' } });
+
+  assert.equal(credencialDelPedido({ headers: { authorization: `Bearer ${sesion}` } }).tipo, 'sesion');
+
+  const token = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhYmMifQ.firma';
+  assert.equal(credencialDelPedido({ headers: { authorization: `Bearer ${token}` } }).tipo, 'token');
+
+  assert.equal(credencialDelPedido({ headers: { authorization: 'Bearer { roto' } }), null);
 });
 
 test('initialize contesta por el protocolo MCP', async () => {

@@ -13,7 +13,8 @@
 import { createMcpHandler } from '@modelcontextprotocol/server';
 
 import { leerConfig } from './config.mjs';
-import { crearBackendDelUsuario } from './backend.mjs';
+import { crearBackend as armarBackend } from './backend.mjs';
+import { leerCredencial } from './sesion.mjs';
 import { crearServidor } from './server.mjs';
 
 const SERVICIO = 'medida-diaria-mcp';
@@ -31,10 +32,18 @@ function cabecera(event, nombre) {
   return '';
 }
 
-export function tokenDelPedido(event) {
+/* La credencial del usuario viene en Authorization: Bearer. Puede ser la sesión
+   durable (un JSON o el valor de la cookie) o un token de 15 minutos; se
+   distingue sola y se valida en el mismo lugar. */
+export function credencialDelPedido(event) {
   const autorizacion = cabecera(event, 'authorization').trim();
-  const coincidencia = autorizacion.match(/^Bearer\s+(\S+)$/i);
-  return coincidencia ? coincidencia[1].trim() : '';
+  const coincidencia = autorizacion.match(/^Bearer\s+(.+)$/i);
+  if (!coincidencia) return null;
+  try {
+    return leerCredencial(coincidencia[1]);
+  } catch {
+    return null;
+  }
 }
 
 function respuestaJson(estado, cuerpo, headers = {}) {
@@ -93,8 +102,8 @@ async function respuestaLambda(respuesta) {
 }
 
 export function crearHandler({
-  obtenerConfig = () => leerConfig(process.env, { requerirToken: false }),
-  crearBackend = crearBackendDelUsuario,
+  obtenerConfig = () => leerConfig(process.env, { requerirCredencial: false }),
+  crearBackend = armarBackend,
   crearServidorMcp = crearServidor,
 } = {}) {
   return async function handler(event) {
@@ -126,16 +135,17 @@ export function crearHandler({
       return respuestaJson(500, { error: 'La función no está configurada: ' + error.message });
     }
 
-    const token = tokenDelPedido(event);
-    if (!token) {
+    const credencial = credencialDelPedido(event);
+    if (!credencial) {
       return respuestaJson(401, {
-        error: 'Falta la sesión del usuario: mandá el token de Medida Diaria en Authorization: Bearer <token>.',
+        error:
+          'Falta la credencial del usuario: mandá la sesión de Medida Diaria (o un token) en Authorization: Bearer <sesión>.',
       });
     }
 
     let backend;
     try {
-      backend = crearBackend({ ...config, token });
+      backend = crearBackend({ ...config, credencial });
     } catch (error) {
       return respuestaJson(401, { error: error.message || 'Sesión inválida.' });
     }

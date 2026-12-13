@@ -3,10 +3,10 @@
 
    Dos modos:
 
-   - Sin MEDIDA_DIARIA_TOKEN: comprueba que sin sesión no se ve ningún dato
+   - Sin credencial: comprueba que sin sesión no se ve ningún dato
      (las reglas por fila dejan afuera al rol anónimo). Eso es lo que tiene que
      pasar: el servidor no puede leer nada sin el token del usuario.
-   - Con MEDIDA_DIARIA_TOKEN: hace las consultas de lectura de las herramientas
+   - Con MEDIDA_DIARIA_SESION (o MEDIDA_DIARIA_TOKEN): hace las consultas de lectura de las herramientas
      y muestra qué devuelve. No escribe nada: no llama a guardarMedicion.
 
    Uso:
@@ -17,13 +17,16 @@
 
 import { createClient } from '@aws-amplifygen3/backend-client-js';
 
-import { crearBackendDelUsuario } from '../src/backend.mjs';
+import { crearBackend } from '../src/backend.mjs';
+import { leerCredencial } from '../src/sesion.mjs';
 import { leerTipos, leerMediciones, resumen, estadoRecordatorio } from '../src/mediciones.mjs';
 import { formatearFechaHora } from '../src/fechas.mjs';
 
 const backendUrl = (process.env.MEDIDA_DIARIA_BACKEND_URL || '').trim();
 const publishableKey = (process.env.MEDIDA_DIARIA_PUBLISHABLE_KEY || '').trim();
+const sesion = (process.env.MEDIDA_DIARIA_SESION || '').trim();
 const token = (process.env.MEDIDA_DIARIA_TOKEN || '').trim();
+const credencial = sesion ? leerCredencial(sesion) : token ? leerCredencial(token) : null;
 const zona = (process.env.MEDIDA_DIARIA_ZONA || '').trim() || 'America/Argentina/Buenos_Aires';
 
 if (!backendUrl || !publishableKey) {
@@ -32,7 +35,7 @@ if (!backendUrl || !publishableKey) {
 }
 
 console.log(`Backend: ${backendUrl}`);
-console.log(`Sesión: ${token ? 'sí (token presente, no se muestra)' : 'no'}`);
+console.log(`Credencial: ${credencial ? `${credencial.tipo} (presente, no se muestra)` : 'no'}`);
 console.log('');
 
 async function probarAnonimo() {
@@ -50,7 +53,7 @@ async function probarAnonimo() {
 }
 
 async function probarConSesion() {
-  const backend = crearBackendDelUsuario({ backendUrl, publishableKey, token });
+  const backend = crearBackend({ backendUrl, publishableKey, credencial });
 
   const tipos = await leerTipos(backend);
   console.log(`tipos de medición: ${tipos.map((t) => `${t.id} (${t.unidad})`).join(', ') || 'ninguno'}`);
@@ -72,7 +75,7 @@ async function probarConSesion() {
 }
 
 try {
-  if (token) await probarConSesion();
+  if (credencial) await probarConSesion();
   else await probarAnonimo();
 } catch (error) {
   console.error('Falló: ' + (error?.message || error));

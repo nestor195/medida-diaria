@@ -21,7 +21,7 @@ test('el proceso arranca por stdio y publica las herramientas', async () => {
       ...process.env,
       MEDIDA_DIARIA_BACKEND_URL: 'https://backend.invalido',
       MEDIDA_DIARIA_PUBLISHABLE_KEY: 'clave-de-prueba',
-      MEDIDA_DIARIA_TOKEN: 'token-de-prueba',
+      MEDIDA_DIARIA_TOKEN: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhYmMifQ.firma-de-prueba',
     },
     stderr: 'pipe',
   });
@@ -40,6 +40,13 @@ test('el proceso arranca por stdio y publica las herramientas', async () => {
   await cliente.close();
 });
 
+/* Junta lo que el proceso escribe en stderr: ahí van los mensajes del servidor. */
+function recolectar(stream) {
+  const trozos = [];
+  if (stream) stream.on('data', (trozo) => trozos.push(String(trozo)));
+  return () => trozos.join('');
+}
+
 test('sin las variables de entorno el proceso no arranca y explica qué falta', async () => {
   const transporte = new StdioClientTransport({
     command: process.execPath,
@@ -56,6 +63,33 @@ test('sin las variables de entorno el proceso no arranca y explica qué falta', 
   );
 
   assert.ok(error, 'la conexión tiene que fallar');
-  const stderr = transporte.stderr;
-  assert.ok(stderr, 'tiene que haber salida de error');
+  const salida = recolectar(transporte.stderr);
+  await new Promise((listo) => setTimeout(listo, 100));
+  assert.match(salida(), /Faltan variables de entorno/, 'tiene que decir qué falta');
+});
+
+test('una sesión que no sirve se avisa al arrancar, antes de la primera consulta', async () => {
+  const transporte = new StdioClientTransport({
+    command: process.execPath,
+    args: [ENTRADA],
+    env: {
+      ...process.env,
+      MEDIDA_DIARIA_BACKEND_URL: 'https://backend.invalido',
+      MEDIDA_DIARIA_PUBLISHABLE_KEY: 'clave-de-prueba',
+      MEDIDA_DIARIA_SESION: JSON.stringify({ '__Host-amplifygen3.session_token': { value: 'sesion-invalida' } }),
+    },
+    stderr: 'pipe',
+  });
+
+  const salida = recolectar(transporte.stderr);
+  const cliente = new Client({ name: 'prueba-stdio', version: '0.0.0' });
+
+  const error = await cliente.connect(transporte).then(
+    () => null,
+    (e) => e
+  );
+
+  assert.ok(error, 'la conexión tiene que fallar');
+  await new Promise((listo) => setTimeout(listo, 300));
+  assert.match(salida(), /la sesión no sirve/, 'tiene que avisar que la sesión no sirve');
 });

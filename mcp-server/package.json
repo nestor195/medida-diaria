@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node src/index.mjs",
     "http": "node scripts/servidor-http.mjs",
+    "sesion": "node scripts/sesion.mjs",
     "test": "node --test test/*.test.mjs",
     "prueba-real": "node test/real-solo-lectura.mjs"
   },
