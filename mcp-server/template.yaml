@@ -1,0 +1,62 @@
+# Servidor MCP de Medida Diaria como función de AWS Lambda con Function URL.
+#
+# Es el camino que documenta Amplify Gen 3 para funciones: un stack de SAM por
+# entorno, con la URL del backend y la clave publicable de ese entorno. El
+# servidor MCP no usa el rol service_role, así que la función no lleva la
+# política amplifygen3:Connect: alcanza con la clave publicable (pública) y el
+# token del usuario que llega en cada pedido.
+#
+# Desplegar (ver mcp-server/README.md, "Como funcion de AWS"):
+#   npm ci --omit=dev
+#   sam deploy --template-file template.yaml --stack-name medida-diaria-mcp-production \
+#     --resolve-s3 --capabilities CAPABILITY_IAM --no-confirm-changeset --no-fail-on-empty-changeset \
+#     --parameter-overrides BackendUrl=... PublishableKey=... AppOrigin=https://medida-diaria.amplify.app
+
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Servidor MCP de Medida Diaria (stdio y Function URL con la sesion del usuario)
+
+Parameters:
+  BackendUrl:
+    Type: String
+    Description: URL del backend de Amplify del entorno (aws amplifygen3 backend info)
+  PublishableKey:
+    Type: String
+    Description: Clave publicable del backend del entorno. Es publica, no es un secreto
+  AppOrigin:
+    Type: String
+    Default: '*'
+    Description: Origen permitido en CORS de la Function URL
+  Zona:
+    Type: String
+    Default: America/Argentina/Buenos_Aires
+    Description: Zona horaria para las fechas que llegan sin hora
+
+Resources:
+  ServidorMcp:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./
+      Handler: src/lambda.handler
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 15
+      Environment:
+        Variables:
+          AMPLIFY_BACKEND_URL: !Ref BackendUrl
+          AMPLIFY_BACKEND_PUBLISHABLE_KEY: !Ref PublishableKey
+          MEDIDA_DIARIA_ZONA: !Ref Zona
+      FunctionUrlConfig:
+        AuthType: NONE
+        Cors:
+          AllowOrigins: [!Ref AppOrigin]
+          AllowHeaders: [authorization, content-type]
+          AllowMethods: [GET, POST]
+
+Outputs:
+  FunctionUrl:
+    Description: URL del servidor MCP (POST con Authorization Bearer)
+    Value: !GetAtt ServidorMcpUrl.FunctionUrl
+  FunctionName:
+    Value: !Ref ServidorMcp

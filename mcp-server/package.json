@@ -3,12 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Servidor MCP de Medida Diaria: cada usuario lee y carga sus propias mediciones con su sesión.",
+  "description": "Servidor MCP de Medida Diaria: cada usuario lee y carga sus propias mediciones con su sesión (stdio y función de AWS)",
   "bin": {
     "medida-diaria-mcp": "src/index.mjs"
   },
   "scripts": {
     "start": "node src/index.mjs",
+    "http": "node scripts/servidor-http.mjs",
     "test": "node --test test/*.test.mjs",
     "prueba-real": "node test/real-solo-lectura.mjs"
   },

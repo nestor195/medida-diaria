@@ -2,6 +2,11 @@
 
 Servidor [MCP](https://modelcontextprotocol.io) para que una IA de confianza (Claude Desktop, Claude Code, la que uses) consulte y cargue las mediciones de Medida Diaria **con la sesión de cada usuario**.
 
+Corre de dos formas con el mismo código:
+
+- **stdio**, como proceso local. Es lo que lanza Claude Desktop.
+- **Función de AWS Lambda con Function URL**, dentro del proyecto de Amplify, con la sesión del usuario en el header `Authorization: Bearer`. Es lo que sirve a clientes remotos.
+
 No hay ninguna clave de servicio: el servidor consulta siempre con el token del usuario y las reglas por fila de PostgreSQL son las que deciden qué se ve. Si el token no es de nadie, no hay datos.
 
 ## Herramientas
@@ -15,17 +20,25 @@ No hay ninguna clave de servicio: el servidor consulta siempre con el token del 
 
 `guardar_medicion` funciona en dos pasos a propósito. La primera llamada (sin `confirmado`) devuelve la medición armada, con tipo, unidad, fecha y observación, para mostrársela a la persona. La segunda, con `confirmado: true`, es la única que inserta. La descripción de la herramienta le pide al modelo que no pase `confirmado: true` sin que el usuario lo haya confirmado en la conversación.
 
-Los ids de medición son enteros: para borrar o editar hace falta el id, y eso todavía no está entre las herramientas (ver [Lo que falta](#lo-que-falta)).
-
 ## Cómo se autentica
 
-Tres variables de entorno:
+En los dos modos hacen falta la URL del backend y la clave publicable. La sesión cambia de lugar:
 
-- `MEDIDA_DIARIA_BACKEND_URL`: la URL del backend, la misma que usa la app.
-- `MEDIDA_DIARIA_PUBLISHABLE_KEY`: la clave publicable del backend. No da permisos: solo identifica al backend y da el rol `anon`, que las reglas por fila dejan sin datos.
-- `MEDIDA_DIARIA_TOKEN`: la sesión del usuario (`access_token`). Con ese token, las reglas por fila devuelven solo sus mediciones.
+| Modo | Sesión |
+| --- | --- |
+| stdio | Variable de entorno `MEDIDA_DIARIA_TOKEN`. Sin ella el proceso no arranca. |
+| Función HTTP | Header `Authorization: Bearer <token>` en cada pedido. Sin header, `401`. |
 
-Es el mismo camino que usa la función de push del repo: clave publicable en el header `apikey`, token del usuario en `Authorization: Bearer`. El servidor no filtra por dueño ni le cree a nada de lo que le manda el modelo; consulta y la base recorta.
+Variables:
+
+| Variable | Para qué |
+| --- | --- |
+| `MEDIDA_DIARIA_BACKEND_URL` o `AMPLIFY_BACKEND_URL` | URL del backend, la misma que usa la app. |
+| `MEDIDA_DIARIA_PUBLISHABLE_KEY` o `AMPLIFY_BACKEND_PUBLISHABLE_KEY` | Clave publicable. No da permisos: identifica al backend y da el rol `anon`, que las reglas por fila dejan sin datos. |
+| `MEDIDA_DIARIA_TOKEN` | Solo stdio: la sesión del usuario. |
+| `MEDIDA_DIARIA_ZONA` | Opcional. Zona horaria para las fechas sin hora. Por defecto `America/Argentina/Buenos_Aires`. |
+
+Es el mismo camino que ya usa `push-server/index.mjs`: clave publicable en `apikey`, token del usuario en `Authorization: Bearer`. El servidor no filtra por dueño ni le cree a nada de lo que le manda el modelo; consulta y la base recorta.
 
 ## Requisitos
 
@@ -41,7 +54,7 @@ npm test
 
 ## Cómo obtener el token
 
-La app todavía no muestra el token en pantalla. Mientras tanto, el script `scripts/token.mjs` entra con email y contraseña como lo haría la app y lo imprime:
+La app todavía no muestra el token en pantalla. Mientras tanto, `scripts/token.mjs` entra con email y contraseña como lo haría la app y lo imprime:
 
 ```bash
 MEDIDA_DIARIA_BACKEND_URL='https://...' \
@@ -53,9 +66,9 @@ MEDIDA_DIARIA_PASSWORD='...' \
 
 Imprime el token en stdout y el vencimiento en stderr. **El token es un secreto**: no va en un chat, ni en un issue, ni en el repositorio.
 
-El token vence. Cuando el servidor contesta que la sesión venció, se corre el script de nuevo y se actualiza la variable. Si el vencimiento resulta corto para el uso diario, lo que corresponde es guardar la sesión (no el token) y dejar que el cliente del backend saque tokens nuevos solo; está anotado abajo.
+El token vence. Cuando el servidor contesta que la sesión venció, se corre el script de nuevo y se actualiza. Si el vencimiento resulta corto para el uso diario, lo que corresponde es guardar la sesión (no el token) y dejar que el cliente del backend saque tokens nuevos solo; está anotado abajo.
 
-## Correrlo a mano
+## Modo stdio
 
 ```bash
 export MEDIDA_DIARIA_BACKEND_URL='https://...'
@@ -73,9 +86,100 @@ Para probarlo sin configurar un cliente:
 npx @modelcontextprotocol/inspector node src/index.mjs
 ```
 
+## Modo HTTP en local
+
+`scripts/servidor-http.mjs` sirve el mismo handler de la función por HTTP en la máquina. Convierte cada pedido en un evento de Function URL, así que el código que se prueba es el que después corre en AWS.
+
+```bash
+MEDIDA_DIARIA_BACKEND_URL='https://...' \
+MEDIDA_DIARIA_PUBLISHABLE_KEY='...' \
+  node scripts/servidor-http.mjs
+```
+
+```bash
+curl -s http://localhost:8787/salud
+
+curl -s -X POST http://localhost:8787/ \
+  -H 'content-type: application/json' \
+  -H 'accept: application/json, text/event-stream' \
+  -H "authorization: Bearer $MEDIDA_DIARIA_TOKEN" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+El puerto sale de `PORT` (8787 por defecto). También se le puede apuntar el Inspector:
+
+```bash
+npx @modelcontextprotocol/inspector --url http://localhost:8787/
+```
+
+## Como función de AWS
+
+El repo es un proyecto de Amplify Gen 3, que no usa `defineFunction` ni CDK: las funciones se despliegan como un stack de SAM por entorno, como documenta AWS en [Deploy functions with your app](https://docs.aws.amazon.com/amplify/latest/userguide/backend-lambda-deploy.html). `template.yaml` de esta carpeta es ese stack: una función, `nodejs22.x`, arquitectura arm64, con Function URL pública y CORS.
+
+### Qué necesita
+
+| Pieza | Valor |
+| --- | --- |
+| Código | Esta carpeta, con las dependencias de producción instaladas. |
+| Handler | `src/lambda.handler` |
+| Runtime | `nodejs22.x` (Node 24 también sirve) |
+| Variables | `AMPLIFY_BACKEND_URL`, `AMPLIFY_BACKEND_PUBLISHABLE_KEY`, `MEDIDA_DIARIA_ZONA` |
+| Function URL | `AuthType: NONE`, CORS con `authorization` y `content-type` en `AllowHeaders` y `GET, POST` en `AllowMethods` |
+| Permisos | Ninguno sobre el backend. |
+
+Sobre los permisos: la función **no** lleva la política `amplifygen3:Connect`. Esa política le da el rol `service_role`, que saltea las reglas por fila, y la usa `push-server` para el recordatorio programado, que no tiene usuario. Acá no hace falta: la función solo usa la clave publicable y el token de cada pedido, así que corre con el rol básico de ejecución que crea SAM.
+
+### Desplegar
+
+```bash
+# 1. Los datos del entorno
+aws amplifygen3 backend info --env production --output json
+#    Anotá BackendUrl, PublishableKey y BranchArn.
+
+# 2. Dependencias de producción
+cd mcp-server
+npm ci --omit=dev
+
+# 3. El stack
+sam deploy --template-file template.yaml \
+  --stack-name medida-diaria-mcp-production \
+  --resolve-s3 --capabilities CAPABILITY_IAM \
+  --no-confirm-changeset --no-fail-on-empty-changeset \
+  --parameter-overrides \
+    BackendUrl='<BackendUrl>' \
+    PublishableKey='<PublishableKey>' \
+    AppOrigin='https://medida-diaria.amplify.app'
+```
+
+`sam deploy` imprime `FunctionUrl` y `FunctionName`. Después se prueba:
+
+```bash
+curl -s <FunctionUrl>salud
+```
+
+Y con un token real:
+
+```bash
+curl -s -X POST '<FunctionUrl>' \
+  -H 'content-type: application/json' \
+  -H 'accept: application/json, text/event-stream' \
+  -H "authorization: Bearer $MEDIDA_DIARIA_TOKEN" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+Orden de despliegue: primero la app (`aws amplifygen3 deploy`), después la función. Cada despliegue de la app aplica las migraciones, y así la función encuentra las tablas que lee.
+
+### Lo que hay que saber antes de desplegar
+
+- **La Function URL es pública.** No tiene autenticación de AWS: lo que protege los datos es el token del usuario en cada pedido y las reglas por fila. Sin token, la función contesta `401` y no consulta nada.
+- **Respuestas.** Un cliente MCP de 2025 pide JSON y SSE a la vez y recibe el resultado como un stream SSE; uno moderno recibe JSON. En los dos casos el cuerpo llega completo en la respuesta de Lambda, porque cada herramienta contesta en un solo mensaje. No hay streaming incremental.
+- **Tiempo.** El stack pone 15 segundos de timeout, de sobra para estas consultas. La primera invocación después de un rato paga el arranque en frío del runtime.
+- **La clave publicable no es un secreto.** Va en el template como parámetro porque cambia por entorno; es la misma que la app manda desde el navegador.
+- **Un token vencido** se ve como error de la herramienta ("la sesión venció"), no como error de la función: el pedido llega, la base rechaza y la respuesta lo dice.
+
 ## Conectarlo a Claude
 
-### Claude Desktop
+### Claude Desktop, con el modo stdio
 
 Editá `claude_desktop_config.json`:
 
@@ -101,7 +205,7 @@ Editá `claude_desktop_config.json`:
 
 Reiniciá Claude Desktop. Las herramientas aparecen en el menú de herramientas de la conversación.
 
-### Claude Code
+### Claude Code, con el modo stdio
 
 ```bash
 claude mcp add medida-diaria \
@@ -111,18 +215,28 @@ claude mcp add medida-diaria \
   -- node /ruta/absoluta/a/medida-diaria/mcp-server/src/index.mjs
 ```
 
+### Claude Code, contra la función desplegada
+
+```bash
+claude mcp add --transport http medida-diaria '<FunctionUrl>' \
+  --header "Authorization: Bearer $MEDIDA_DIARIA_TOKEN"
+```
+
+Un conector remoto de Claude Desktop, en cambio, espera OAuth; eso queda para cuando se agregue. Hoy Desktop usa el modo stdio.
+
 ## Pruebas
 
 ```bash
 npm test
 ```
 
-Son 37 pruebas con datos simulados, sin red y sin tocar la cuenta de nadie:
+49 pruebas con datos simulados, sin red y sin tocar la cuenta de nadie:
 
 - `test/fechas.test.mjs`: una fecha sin hora se interpreta en la zona del usuario (Buenos Aires), no en UTC; un ISO completo no se corre; el fin de un rango por fecha incluye el día entero.
 - `test/mediciones.test.mjs`: filtros, orden y límite de la lectura; la vista previa no escribe; la confirmación inserta exactamente la fila que arma la app (unidad, `valor2` y pulso según el tipo); rechazos (tipo inexistente, presión sin diastólica, pulso en un tipo que no lo registra, valores en cero); advertencia cuando la sistólica queda más baja que la diastólica; promedios del resumen; estado del recordatorio; sesión vencida.
 - `test/servidor.test.mjs`: un cliente MCP real se conecta al servidor por un transporte en memoria, lista las herramientas y las llama, y comprueba que `guardar_medicion` no escribe sin confirmación.
 - `test/stdio.test.mjs`: lanza `src/index.mjs` como proceso hijo, igual que Claude Desktop, y pide la lista de herramientas; también comprueba que sin variables de entorno el proceso no arranca y dice qué falta.
+- `test/lambda.test.mjs`: eventos de Function URL armados a mano contra `src/lambda.mjs`. Sin `Authorization` contesta `401` y ni siquiera crea el cliente; `initialize` y `tools/list` andan con token; `tools/call` lee con ese token; `guardar_medicion` no escribe sin confirmación; `GET /salud` contesta sin sesión; `GET /` contesta `405`; `OPTIONS` contesta `204`; si falta configuración, `500` con el detalle.
 
 ## Prueba de solo lectura contra el backend real
 
@@ -138,7 +252,8 @@ Con `MEDIDA_DIARIA_TOKEN` hace las consultas de lectura de las herramientas y mu
 
 ## Lo que falta
 
-- **Hosting.** Hoy corre local. El paso siguiente es un Worker de Cloudflare o una función del proyecto, con el token en el header `Authorization` en vez de una variable de entorno. Todavía no está desplegado.
+- **Desplegar.** El código de la función y el stack están listos, pero no se desplegó nada: falta correr los tres pasos de arriba con las credenciales de AWS del proyecto.
+- **OAuth.** Un conector remoto de Claude Desktop necesita OAuth. Mientras tanto, el token a mano alcanza para probar de punta a punta con Claude Code o con curl.
 - **El token en la app.** Un botón en Ajustes que copie la sesión para conectar una IA. Sin eso, cada persona depende del script.
 - **Duración del token.** Si el `access_token` dura poco, guardar la sesión (el `SessionJar` del cliente, no el JWT) y dejar que el backend saque tokens nuevos solo.
 - **Editar y borrar.** Las herramientas de escritura de hoy son solo `guardar_medicion`. Editar y borrar necesitan el id, y las dos tendrían que pedir confirmación igual que guardar.
