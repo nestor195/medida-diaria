@@ -1,8 +1,11 @@
 /* Medida Diaria - envío de notificaciones push.
    Corre como AWS Lambda con Function URL. Tiene dos modos:
 
-   1. Prueba manual (HTTP): la app manda POST { endpoint } y se le responde al
-      usuario puntual que tiene ese navegador suscripto.
+   1. Prueba manual (HTTP): la app manda POST { endpoint, token } con la sesión
+      del usuario. La función no le cree al navegador sobre quién es el dueño
+      de la suscripción: le pregunta a la base con el token del usuario, y la
+      base solo le devuelve las filas que son de ese usuario. Si el endpoint es
+      de otra persona, la fila no aparece y no se manda nada.
    2. Recordatorio diario (invocación programada): un evento sin HTTP y sin
       endpoint (EventBridge Scheduler) dispara el aviso a todas las
       suscripciones guardadas y devuelve un resumen de los envíos.
@@ -14,7 +17,7 @@ import { sendNotification, setVapidDetails } from 'web-push';
 import { createClient } from '@aws-amplifygen3/backend-client-js';
 import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
 
-const { AMPLIFY_BACKEND_URL, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT, APP_ORIGIN } = process.env;
+const { AMPLIFY_BACKEND_URL, AMPLIFY_BACKEND_PUBLISHABLE_KEY, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT, APP_ORIGIN } = process.env;
 
 const ESPERA_ENTRE_PRUEBAS_MS = 60 * 1000;
 const ORIGEN = APP_ORIGIN || '*';
@@ -34,10 +37,34 @@ setVapidDetails(
 );
 
 /* Cliente con permisos totales (service_role): firma con el rol de la función,
-   así puede leer las suscripciones sin depender de una sesión de usuario. */
+   así puede leer todas las suscripciones sin depender de una sesión de usuario.
+   Se usa solo para el recordatorio programado, que no tiene usuario. */
 const backend = createClient(AMPLIFY_BACKEND_URL, {
   awsCredentialsProvider: fromNodeProviderChain(),
 });
+
+/* Cliente con la sesión del usuario: viaja con el token que manda la app y los
+   permisos los pone la base (RLS), no el navegador. Con este cliente, la
+   consulta a push_subscriptions solo puede devolver las filas del dueño del
+   token: no hace falta comparar dueños a mano ni confiar en el endpoint que
+   llega en el cuerpo. */
+function backendDelUsuario(token) {
+  return createClient(AMPLIFY_BACKEND_URL, AMPLIFY_BACKEND_PUBLISHABLE_KEY, {
+    webTokenProvider: () => token,
+  });
+}
+
+/* Código con el que la base contesta un token que no acepta (vencido, falso o de
+   otra rama). El cliente usa el mismo código cuando se niega a mandarlo. */
+const CODIGO_CREDENCIAL_RECHAZADA = 'invalid_credential';
+const SESION_VENCIDA = 'Tu sesión venció: volvé a entrar y probá de nuevo.';
+
+function esCredencialRechazada(error) {
+  if (!error) return false;
+  const codigo = String(error.code || '').toLowerCase();
+  const estado = Number(error.status || error.statusCode || 0);
+  return codigo === CODIGO_CREDENCIAL_RECHAZADA || estado === 401;
+}
 
 /* El CORS de la Function URL ya agrega Access-Control-Allow-Origin a cada
    respuesta. Si la función agregara el suyo, el navegador recibiría el header
@@ -141,16 +168,36 @@ export const handler = async (event) => {
   const endpoint = String(cuerpo.endpoint || '').trim();
   if (!endpoint) return responder(400, { error: 'Falta el endpoint de la suscripción' });
 
-  const { data: filas, error } = await backend
-    .from('push_subscriptions')
-    .select('id, endpoint, p256dh_key, auth_key, last_test_at')
-    .eq('endpoint', endpoint)
-    .limit(1);
+  /* Sin sesión no hay prueba. El token lo pide la app a la base en cada click;
+     acá se usa para consultar como ese usuario. */
+  const token = String(cuerpo.token || '').trim();
+  if (!token) return responder(401, { error: 'Falta la sesión del usuario' });
+  if (!AMPLIFY_BACKEND_PUBLISHABLE_KEY) {
+    return responder(500, { error: 'Falta configurar AMPLIFY_BACKEND_PUBLISHABLE_KEY en la función' });
+  }
 
-  if (error) return responder(500, { error: 'No se pudo leer la suscripción: ' + (error.message || 'error') });
+  const delUsuario = backendDelUsuario(token);
+  let fila;
+  try {
+    const { data: filas, error } = await delUsuario
+      .from('push_subscriptions')
+      .select('id, endpoint, p256dh_key, auth_key, last_test_at')
+      .eq('endpoint', endpoint)
+      .limit(1);
 
-  const fila = filas && filas[0];
-  if (!fila) return responder(404, { error: 'Esa suscripción no está registrada' });
+    if (error) {
+      if (esCredencialRechazada(error)) return responder(401, { error: SESION_VENCIDA });
+      return responder(500, { error: 'No se pudo leer la suscripción: ' + (error.message || 'error') });
+    }
+    fila = filas && filas[0];
+  } catch (e) {
+    /* Un token con forma inválida ni siquiera llega a la base. */
+    return responder(401, { error: SESION_VENCIDA });
+  }
+
+  /* La base ya filtró por dueño: si la fila no aparece, o esa suscripción no
+     existe o es de otra persona. Las dos cosas son un 404 para quien llama. */
+  if (!fila) return responder(404, { error: 'Esa suscripción no está registrada a tu usuario' });
 
   const ultima = fila.last_test_at ? new Date(fila.last_test_at).getTime() : 0;
   if (ultima && Date.now() - ultima < ESPERA_ENTRE_PRUEBAS_MS) {
@@ -163,12 +210,16 @@ export const handler = async (event) => {
       JSON.stringify(AVISO_PRUEBA),
       { TTL: 60, urgency: 'high' }
     );
-    await backend.from('push_subscriptions').update({ last_test_at: new Date().toISOString() }).eq('id', fila.id);
+    const { error: errorMarca } = await delUsuario
+      .from('push_subscriptions')
+      .update({ last_test_at: new Date().toISOString() })
+      .eq('id', fila.id);
+    if (errorMarca) console.warn('no se pudo guardar last_test_at', errorMarca.message);
     return responder(200, { sent: true, status: respuesta.statusCode });
   } catch (e) {
     const codigo = e && e.statusCode;
     if (codigo === 404 || codigo === 410) {
-      await backend.from('push_subscriptions').delete().eq('id', fila.id);
+      await delUsuario.from('push_subscriptions').delete().eq('id', fila.id);
       return responder(410, {
         sent: false,
         status: codigo,

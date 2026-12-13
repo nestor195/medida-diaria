@@ -6,10 +6,14 @@ busca las suscripciones en la base y envía el aviso con las claves VAPID.
 
 ## Los dos modos
 
-1. **Prueba manual** (`POST` desde la app): recibe `{ "endpoint": "https://..." }`,
-   busca esa suscripción y le manda el aviso de prueba. Responde
-   `{ sent: true, status: 201 }` cuando el servicio de push lo acepta, 429 si se
-   pide otra prueba dentro del mismo minuto, y 410 si la suscripción venció.
+1. **Prueba manual** (`POST` desde la app): recibe
+   `{ "endpoint": "https://...", "token": "<sesión del usuario>" }`, busca esa
+   suscripción **con el token del usuario** y le manda el aviso de prueba.
+   Responde `{ sent: true, status: 201 }` cuando el servicio de push lo acepta,
+   429 si se pide otra prueba dentro del mismo minuto, 410 si la suscripción
+   venció, 401 si falta la sesión o el token no vale, y 404 si esa suscripción no
+   es de ese usuario. La búsqueda la hace la base con los permisos del usuario
+   (RLS): la función nunca compara dueños a mano ni le cree al navegador.
 2. **Recordatorio diario** (invocación programada): cuando el evento **no** es un
    request HTTP (lo dispara EventBridge Scheduler), manda el recordatorio a
    **todas** las suscripciones guardadas y devuelve un resumen:
@@ -53,6 +57,7 @@ payload no cambia el comportamiento: sirve para identificarlo en los logs.
 | Variable | Para qué |
 | --- | --- |
 | `AMPLIFY_BACKEND_URL` | URL del backend de Amplify (la imprime `aws amplifygen3 backend info`) |
+| `AMPLIFY_BACKEND_PUBLISHABLE_KEY` | Clave publicable de la rama, la misma que usa la app en el navegador. Es pública (no es un secreto): la función la necesita para identificarse contra el backend cuando consulta con el token del usuario |
 | `VAPID_PUBLIC_KEY` | Clave pública VAPID (la misma que usa la app) |
 | `VAPID_PRIVATE_KEY` | Clave privada VAPID. Secreto: solo acá y en el vault |
 | `VAPID_SUBJECT` | Contacto para el servicio de push (`mailto:...`) |
@@ -72,3 +77,8 @@ descartaría la respuesta entera.
 Después de desplegarla, la URL del Function URL se guarda en la app como
 `VITE_PUSH_API_URL` (`aws amplifygen3 var set VITE_PUSH_API_URL <url> --env production`)
 y la app la lee en el próximo deploy.
+
+El token del usuario va en el cuerpo del `POST`, no en un header `Authorization`,
+porque el CORS de la Function URL solo permite el header `content-type`. Si algún
+día se agrega `authorization` a los headers permitidos, se puede mover al header
+sin tocar la lógica de la función.

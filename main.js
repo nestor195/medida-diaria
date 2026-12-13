@@ -863,10 +863,21 @@ async function enviarPruebaPush() {
   boton.disabled = true;
   say($('push-msg'), 'Enviando la prueba...');
   try {
+    /* La función comprueba del lado del servidor que la suscripción sea de tu
+       usuario, así que la prueba viaja con la sesión: el token se lo pedimos a
+       la base en cada click, nunca se guarda en el código de la app. Va en el
+       cuerpo y no en un header Authorization porque el CORS de la Function URL
+       solo deja pasar el header content-type. */
+    const { data: sesion, error: errorSesion } = await backend.auth.getSession();
+    const token = sesion && sesion.session && sesion.session.access_token;
+    if (errorSesion || !token) {
+      say($('push-msg'), 'Tu sesión venció: volvé a entrar y probá de nuevo.', 'err');
+      return;
+    }
     const respuesta = await fetch(PUSH_API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ endpoint: sub.endpoint }),
+      body: JSON.stringify({ endpoint: sub.endpoint, token }),
     });
     const datos = await respuesta.json().catch(() => ({}));
     if (respuesta.ok && datos.sent) {
