@@ -60,6 +60,10 @@ npm run build
 npm run preview
 ```
 
+## Servidor MCP
+
+La carpeta [`mcp-server/`](mcp-server/) tiene un servidor MCP para consultar y cargar mediciones desde una IA de confianza (Claude Desktop, Claude Code). Usa la sesión de cada usuario y las reglas por fila: no hay ninguna clave de servicio. Instrucciones en [`mcp-server/README.md`](mcp-server/README.md).
+
 ## Alcance y advertencias
 
 Medida Diaria es una demo de portfolio, no un servicio clínico. No cargues datos personales ni mediciones reales. Los datos pueden borrarse sin aviso y no se garantiza su conservación o integridad. Los valores y colores de referencia son orientativos y no reemplazan la opinión de tu médico.

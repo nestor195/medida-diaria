@@ -1,0 +1,26 @@
+{
+  "name": "medida-diaria-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Servidor MCP de Medida Diaria: cada usuario lee y carga sus propias mediciones con su sesión.",
+  "bin": {
+    "medida-diaria-mcp": "src/index.mjs"
+  },
+  "scripts": {
+    "start": "node src/index.mjs",
+    "test": "node --test test/*.test.mjs",
+    "prueba-real": "node test/real-solo-lectura.mjs"
+  },
+  "dependencies": {
+    "@aws-amplifygen3/backend-client-js": "1.0.0",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "zod": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.5.0"
+  }
+}
