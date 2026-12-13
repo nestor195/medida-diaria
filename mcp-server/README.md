@@ -153,6 +153,27 @@ sam deploy --template-file template.yaml \
 
 `sam deploy` imprime `FunctionUrl` y `FunctionName`. Después se prueba:
 
+Si no hay SAM CLI instalado, el mismo template se despliega con CloudFormation del propio AWS CLI. Primero el bucket de artefactos, una sola vez:
+
+```bash
+aws s3api create-bucket --bucket medida-diaria-mcp-artifacts-<cuenta> --region us-east-2 \
+  --create-bucket-configuration LocationConstraint=us-east-2
+
+aws cloudformation package --template-file template.yaml \
+  --s3-bucket medida-diaria-mcp-artifacts-<cuenta> --s3-prefix mcp-server \
+  --output-template-file /tmp/packaged.yaml --region us-east-2
+
+aws cloudformation deploy --template-file /tmp/packaged.yaml \
+  --stack-name medida-diaria-mcp-production \
+  --parameter-overrides BackendUrl='<BackendUrl>' 'PublishableKey=<PublishableKey>' \
+    AppOrigin='https://medida-diaria.amplify.app' Zona='America/Argentina/Buenos_Aires' \
+  --capabilities CAPABILITY_IAM --region us-east-2 --no-fail-on-empty-changeset
+```
+
+La clave publicable va escrita en el comando, no como `file://`: `cloudformation deploy` no expande `file://` en `--parameter-overrides` y la función termina con la ruta como valor. Pasó en el primer despliegue y se corrigió con un update.
+
+Después de desplegar se prueba:
+
 ```bash
 curl -s <FunctionUrl>salud
 ```
@@ -168,6 +189,21 @@ curl -s -X POST '<FunctionUrl>' \
 ```
 
 Orden de despliegue: primero la app (`aws amplifygen3 deploy`), después la función. Cada despliegue de la app aplica las migraciones, y así la función encuentra las tablas que lee.
+
+### Estado del despliegue
+
+Desplegado el 13/12/2026 en la cuenta del proyecto:
+
+| Dato | Valor |
+| --- | --- |
+| Región | `us-east-2` |
+| Stack | `medida-diaria-mcp-production` |
+| Función | `medida-diaria-mcp-production-ServidorMcp-2DuW5H1uxUVF` |
+| Function URL | `https://ycawokn6tyvoq6xbm523euvwbi0masge.lambda-url.us-east-2.on.aws/` |
+| Rol | solo `AWSLambdaBasicExecutionRole` (logs). Sin permisos sobre el backend. |
+| Artefactos | bucket `medida-diaria-mcp-artifacts-987303330174`, prefijo `mcp-server` |
+
+Verificado contra la URL desplegada: `GET /salud` contesta `200`, un `POST` sin `Authorization` contesta `401`, `initialize` y `tools/list` funcionan, y un `tools/call` con un token inválido devuelve el error de sesión vencida que manda el backend (o sea, el pedido llega hasta la base y la base lo rechaza).
 
 ### Lo que hay que saber antes de desplegar
 
@@ -252,7 +288,7 @@ Con `MEDIDA_DIARIA_TOKEN` hace las consultas de lectura de las herramientas y mu
 
 ## Lo que falta
 
-- **Desplegar.** El código de la función y el stack están listos, pero no se desplegó nada: falta correr los tres pasos de arriba con las credenciales de AWS del proyecto.
+- **Probar con una sesión real contra la función desplegada.** Falta un token válido: la cuenta de prueba del vault no tiene permiso de sandbox, así que el servidor no puede leer su contraseña. Todo lo demás del camino está verificado.
 - **OAuth.** Un conector remoto de Claude Desktop necesita OAuth. Mientras tanto, el token a mano alcanza para probar de punta a punta con Claude Code o con curl.
 - **El token en la app.** Un botón en Ajustes que copie la sesión para conectar una IA. Sin eso, cada persona depende del script.
 - **Duración del token.** Si el `access_token` dura poco, guardar la sesión (el `SessionJar` del cliente, no el JWT) y dejar que el backend saque tokens nuevos solo.
