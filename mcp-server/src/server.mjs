@@ -29,6 +29,7 @@ const VERSION = '0.1.0';
 const esquemaMedicion = z.object({
   id: z.string(),
   tipo_id: z.string(),
+  nombre: z.string(),
   valor: z.number(),
   valor2: z.number().nullable(),
   pulso: z.number().nullable(),
@@ -111,7 +112,7 @@ function textoResumen(datos, zona) {
 
   const lineas = [`Últimos ${datos.dias} días (desde el ${formatearFecha(datos.desde, zona)}):`];
   for (const tipo of conDatos) {
-    let linea = `- ${tipo.nombre}: ${tipo.cantidad} medición${tipo.cantidad === 1 ? '' : 'es'}`;
+    let linea = `- ${tipo.nombre}: ${tipo.cantidad} ${tipo.cantidad === 1 ? 'medición' : 'mediciones'}`;
     if (tipo.promedio !== null && tipo.promedio_valor2 !== null) {
       linea += `, promedio ${tipo.promedio}/${tipo.promedio_valor2} ${tipo.unidad}`;
     } else if (tipo.promedio !== null) {
@@ -210,6 +211,7 @@ export function crearServidor({ backend, zona }) {
         const mediciones = filas.map((fila) => ({
           id: String(fila.id),
           tipo_id: fila.tipo_id,
+          nombre: fila.nombre,
           valor: Number(fila.valor),
           valor2: fila.valor2 === null || fila.valor2 === undefined ? null : Number(fila.valor2),
           pulso: fila.pulso === null || fila.pulso === undefined ? null : Number(fila.pulso),
@@ -220,7 +222,7 @@ export function crearServidor({ backend, zona }) {
         }));
 
         const texto = mediciones.length
-          ? [`${mediciones.length} medición${mediciones.length === 1 ? '' : 'es'}:`]
+          ? [`${mediciones.length} ${mediciones.length === 1 ? 'medición' : 'mediciones'}:`]
               .concat(mediciones.map((m) => '- ' + textoMedicion(m)))
               .join('\n')
           : 'No hay mediciones en ese rango.';

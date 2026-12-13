@@ -53,7 +53,14 @@ export async function leerMediciones(backend, { desde, hasta, tipo, limite } = {
   if (hasta) consulta = consulta.lte('fecha_hora', hasta);
 
   const filas = await consultar(consulta.order('fecha_hora', { ascending: false }).limit(cuantas));
-  return filas || [];
+  if (!filas || !filas.length) return [];
+
+  /* El nombre del tipo se muestra en la conversación: "Presión arterial" dice
+     más que "presion". Se resuelve con el catálogo, que también leen todos. */
+  const tipos = await leerTipos(backend);
+  const nombres = new Map(tipos.map((tipo) => [tipo.id, tipo.nombre]));
+
+  return filas.map((fila) => ({ ...fila, nombre: nombres.get(fila.tipo_id) || fila.tipo_id }));
 }
 
 /* Rango pedido por el usuario, en instantes UTC listos para la consulta. */

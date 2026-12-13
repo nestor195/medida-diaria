@@ -68,10 +68,29 @@ test('leer_mediciones devuelve el historial en texto y en structuredContent', as
   const resultado = await cliente.callTool({ name: 'leer_mediciones', arguments: { tipo: 'presion' } });
 
   assert.ok(!resultado.isError, texto(resultado));
-  assert.match(texto(resultado), /120\/80 mmHg · pulso 68/);
+  assert.match(texto(resultado), /Presión arterial: 120\/80 mmHg · pulso 68/);
   assert.match(texto(resultado), /en ayunas/);
+  assert.doesNotMatch(texto(resultado), /undefined/, 'el tipo tiene que mostrarse con su nombre');
+  assert.equal(resultado.structuredContent.mediciones[0].nombre, 'Presión arterial');
   assert.equal(resultado.structuredContent.cantidad, 1);
   assert.equal(resultado.structuredContent.mediciones[0].tipo_id, 'presion');
+
+  await cerrar();
+});
+
+test('leer_mediciones con dos mediciones del mismo tipo usa el plural correcto', async () => {
+  const { cliente, cerrar } = await conectar({
+    mediciones: [
+      { id: 1, tipo_id: 'glucosa', valor: 95, valor2: null, pulso: null, unidad: 'mg/dL', fecha_hora: '2026-12-12T11:00:00.000Z', observacion: null, created_at: '2026-12-12T11:00:00.000Z' },
+      { id: 2, tipo_id: 'glucosa', valor: 99, valor2: null, pulso: null, unidad: 'mg/dL', fecha_hora: '2026-12-13T11:00:00.000Z', observacion: null, created_at: '2026-12-13T11:00:00.000Z' },
+    ],
+    push_subscriptions: [],
+  });
+
+  const resultado = await cliente.callTool({ name: 'leer_mediciones', arguments: { tipo: 'glucosa' } });
+
+  assert.match(texto(resultado), /^2 mediciones:/);
+  assert.doesNotMatch(texto(resultado), /mediciónes/);
 
   await cerrar();
 });

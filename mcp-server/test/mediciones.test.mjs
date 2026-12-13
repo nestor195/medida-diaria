@@ -12,6 +12,12 @@ import {
 import { SesionInvalida } from '../src/backend.mjs';
 
 const ZONA = 'America/Argentina/Buenos_Aires';
+
+/* La última consulta a una tabla: leer las mediciones ahora también lee el
+   catálogo de tipos, para mostrar el nombre. */
+function ultimaConsulta(backend, tabla) {
+  return [...backend.registro.consultas].reverse().find((consulta) => consulta.tabla === tabla);
+}
 const AHORA = new Date('2026-12-13T22:00:00.000Z');
 
 const MEDICIONES = [
@@ -46,9 +52,10 @@ test('leer_mediciones filtra por tipo y rango, y devuelve lo más nuevo primero'
 
   assert.equal(filas.length, 1);
   assert.equal(filas[0].id, 1);
+  assert.equal(filas[0].nombre, 'Presión arterial', 'trae el nombre del tipo para mostrar');
 
-  const consulta = backend.registro.consultas.at(-1);
-  assert.equal(consulta.tabla, 'mediciones');
+  const consulta = ultimaConsulta(backend, 'mediciones');
+  assert.ok(consulta, 'tiene que haber consultado las mediciones');
   assert.deepEqual(
     consulta.filtros.map((f) => [f.tipo, f.columna, f.valor]),
     [
@@ -71,7 +78,7 @@ test('leer_mediciones sin filtros devuelve todo, con el límite aplicado', async
 test('leer_mediciones no acepta un límite fuera de rango', async () => {
   const backend = crearBackendFalso({ mediciones: MEDICIONES });
   const filas = await leerMediciones(backend, { limite: 5000 });
-  assert.equal(backend.registro.consultas.at(-1).limite, 200);
+  assert.equal(ultimaConsulta(backend, 'mediciones').limite, 200);
   assert.ok(filas.length <= 200);
 });
 

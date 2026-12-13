@@ -161,7 +161,10 @@ test('tools/call lee las mediciones con el token del pedido', async () => {
   const resultado = mensaje(salida).result;
   assert.equal(resultado.structuredContent.cantidad, 1);
   assert.match(resultado.content[0].text, /120\/80/);
-  assert.equal(backend.registro.consultas.at(-1).tabla, 'mediciones');
+  assert.ok(
+    backend.registro.consultas.some((consulta) => consulta.tabla === 'mediciones'),
+    'tiene que haber leído las mediciones'
+  );
 });
 
 test('guardar_medicion sin confirmar no escribe a través del handler HTTP', async () => {
