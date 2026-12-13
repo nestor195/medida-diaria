@@ -7,7 +7,7 @@ import { leerSesion, vencimientoDeSesion, formatearVencimiento, copiarTexto } fr
    Presión arterial, glucosa y peso, por usuario (RLS en Postgres).
    ============================================================ */
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 
 const backendUrl = process.env.AMPLIFY_BACKEND_URL || '';
 const publishableKey = process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY || '';
@@ -898,6 +898,21 @@ async function enviarPruebaPush() {
 /* La sesión es la credencial que dura: el servidor MCP saca de ella tokens
    nuevos cada vez que el de 15 minutos vence. Se copia al portapapeles y nunca
    se muestra en pantalla. */
+async function copiarDireccion() {
+  const msg = $('url-msg');
+  const boton = $('url-copiar');
+  const direccion = ($('mcp-url') ? $('mcp-url').textContent : '').trim();
+
+  if (!direccion) return say(msg, 'No encontré la dirección del servidor.', 'err');
+
+  boton.disabled = true;
+  const copiada = await copiarTexto(direccion);
+  boton.disabled = false;
+
+  if (!copiada) return say(msg, 'El navegador no dejó copiar. Copiala a mano: es la dirección que está arriba.', 'err');
+  say(msg, 'Dirección copiada.', 'ok');
+}
+
 async function copiarSesion() {
   const msg = $('sesion-msg');
   const boton = $('sesion-copiar');
@@ -964,6 +979,7 @@ function cambiarTab(tab) {
   if (tab === 'historial') cargarHistorial();
   if (tab === 'ajustes') {
     say($('sesion-msg'), '');
+    say($('url-msg'), '');
     actualizarPush();
   }
 }
@@ -1100,6 +1116,7 @@ function conectarEventos() {
   });
   $('push-test').addEventListener('click', enviarPruebaPush);
   $('sesion-copiar').addEventListener('click', copiarSesion);
+  $('url-copiar').addEventListener('click', copiarDireccion);
 
   // tabs
   $$('.tab').forEach((b) => b.addEventListener('click', () => cambiarTab(b.dataset.tab)));
