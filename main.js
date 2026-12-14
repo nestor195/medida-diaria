@@ -1,12 +1,13 @@
 import { createClient } from '@aws-amplifygen3/backend-client-js';
 import './styles.css';
+import { leerSesion, vencimientoDeSesion, formatearVencimiento, copiarTexto } from './sesion-para-ia.js';
 
 /* ============================================================
    Medida Diaria — registro de mediciones de salud
    Presión arterial, glucosa y peso, por usuario (RLS en Postgres).
    ============================================================ */
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.3.0';
 
 const backendUrl = process.env.AMPLIFY_BACKEND_URL || '';
 const publishableKey = process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY || '';
@@ -941,6 +942,52 @@ async function enviarPruebaPush() {
   }
 }
 
+/* ---------------- conectar una IA ---------------- */
+
+/* La sesión es la credencial que dura: el servidor MCP saca de ella tokens
+   nuevos cada vez que el de 15 minutos vence. Se copia al portapapeles y nunca
+   se muestra en pantalla. */
+async function copiarDireccion() {
+  const msg = $('url-msg');
+  const boton = $('url-copiar');
+  const direccion = ($('mcp-url') ? $('mcp-url').textContent : '').trim();
+
+  if (!direccion) return say(msg, 'No encontré la dirección del servidor.', 'err');
+
+  boton.disabled = true;
+  const copiada = await copiarTexto(direccion);
+  boton.disabled = false;
+
+  if (!copiada) return say(msg, 'El navegador no dejó copiar. Copiala a mano: es la dirección que está arriba.', 'err');
+  say(msg, 'Dirección copiada.', 'ok');
+}
+
+async function copiarSesion() {
+  const msg = $('sesion-msg');
+  const boton = $('sesion-copiar');
+
+  const sesion = leerSesion(window.localStorage);
+  if (!sesion) {
+    return say(msg, 'No encontré la sesión en este navegador. Cerrá sesión y volvé a entrar acá, o copiala desde el dispositivo donde entraste.', 'err');
+  }
+
+  boton.disabled = true;
+  const copiada = await copiarTexto(sesion);
+  boton.disabled = false;
+
+  if (!copiada) {
+    return say(msg, 'El navegador no dejó copiar. Probá desde otro navegador o desde el mismo teléfono con la app abierta.', 'err');
+  }
+
+  const vence = vencimientoDeSesion(sesion);
+  /* Sin punto al final: la fecha ya termina en «p. m.» o «a. m.». */
+  say(
+    msg,
+    'Sesión copiada. No la compartas: es una credencial.' + (vence ? ' Vence el ' + formatearVencimiento(vence) : ''),
+    'ok'
+  );
+}
+
 /* ---------------- eventos ---------------- */
 
 
@@ -979,7 +1026,11 @@ function cambiarTab(tab) {
   $('pane-historial').classList.toggle('active', tab === 'historial');
   $('pane-ajustes').classList.toggle('active', tab === 'ajustes');
   if (tab === 'historial') cargarHistorial();
-  if (tab === 'ajustes') actualizarPush();
+  if (tab === 'ajustes') {
+    say($('sesion-msg'), '');
+    say($('url-msg'), '');
+    actualizarPush();
+  }
 }
 
 function conectarEventos() {
@@ -1113,6 +1164,8 @@ function conectarEventos() {
     else desactivarPush();
   });
   $('push-test').addEventListener('click', enviarPruebaPush);
+  $('sesion-copiar').addEventListener('click', copiarSesion);
+  $('url-copiar').addEventListener('click', copiarDireccion);
 
   // tabs
   $$('.tab').forEach((b) => b.addEventListener('click', () => cambiarTab(b.dataset.tab)));

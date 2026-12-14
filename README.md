@@ -21,6 +21,7 @@
 - Modo claro y oscuro.
 - PWA instalable. La interfaz puede abrir sin conexión luego de la primera carga; consultar o guardar mediciones requiere conexión.
 - Notificaciones push: se activan por navegador en la pestaña Ajustes, con un botón para enviarse una notificación de prueba.
+- Copiar la sesión desde Ajustes, para conectar una IA de confianza al servidor MCP de Medida Diaria.
 
 ## Hecho con AWS
 
