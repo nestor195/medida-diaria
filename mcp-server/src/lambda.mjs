@@ -201,6 +201,10 @@ export function crearHandler({
           {
             error:
               'Falta la credencial del usuario: mandá la sesión de Medida Diaria (o un token) en Authorization: Bearer <sesión>.',
+            /* El primer pedido de un conector llega sin credencial: acá tiene
+               que encontrar la dirección de descubrimiento, porque la Function
+               URL renombra el header WWW-Authenticate. */
+            resource_metadata: configOauth.oauthIssuer + '/.well-known/oauth-protected-resource',
           },
           cabeceraDeAutorizacion(configOauth)
         );

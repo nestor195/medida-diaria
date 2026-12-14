@@ -128,6 +128,11 @@ test('sin credencial el 401 también apunta al descubrimiento', async () => {
   const salida = await handler(evento({ cuerpo: { jsonrpc: '2.0', id: 1, method: 'tools/list' } }));
   assert.equal(salida.statusCode, 401);
   assert.ok(salida.headers['www-authenticate']);
+  assert.match(salida.headers['www-authenticate'], /resource_metadata=/);
+  /* La Function URL renombra el header, así que el dato también va en el
+     cuerpo: sin eso, el primer pedido de un conector no encuentra cómo
+     autorizarse. */
+  assert.match(JSON.parse(salida.body).resource_metadata, /\/\.well-known\/oauth-protected-resource$/);
 });
 
 test('sin OAuth configurado el servidor sigue igual y no atiende /authorize', async () => {
