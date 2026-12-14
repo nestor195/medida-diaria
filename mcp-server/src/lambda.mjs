@@ -16,6 +16,8 @@ import { leerConfig } from './config.mjs';
 import { crearBackend as armarBackend } from './backend.mjs';
 import { leerCredencial } from './sesion.mjs';
 import { crearServidor } from './server.mjs';
+import { crearOauthDelEntorno } from './oauth/montaje.mjs';
+import { esTokenOauth, valorBearer } from './oauth/rutas.mjs';
 
 const SERVICIO = 'medida-diaria-mcp';
 const VERSION = '0.1.0';
@@ -46,12 +48,30 @@ export function credencialDelPedido(event) {
   }
 }
 
+/* El 401 de un cliente MCP tiene que decirle dónde autorizarse: con este
+   header el cliente descubre el servidor de autorización solo (RFC 9728). Sin
+   OAuth configurado no se manda, y todo sigue como antes. */
+function cabeceraDeAutorizacion(config) {
+  if (!config?.oauthIssuer) return {};
+  const metadata = config.oauthIssuer.replace(/\/+$/, '') + '/.well-known/oauth-protected-resource';
+  return { 'www-authenticate': `Bearer resource_metadata="${metadata}"` };
+}
+
 function respuestaJson(estado, cuerpo, headers = {}) {
   return {
     statusCode: estado,
     headers: { 'content-type': 'application/json; charset=utf-8', ...headers },
     body: JSON.stringify(cuerpo),
   };
+}
+
+/* La URL pública con la que el cliente llegó. Se usa como emisor del OAuth
+   cuando no hay una fija configurada: el cliente descubre los endpoints con
+   esta base, así que tiene que ser la misma por la que entró. */
+function urlPublica(event) {
+  const dominio = event?.requestContext?.domainName || '';
+  if (!dominio) return '';
+  return 'https://' + dominio;
 }
 
 function metodoDe(event) {
@@ -105,6 +125,7 @@ export function crearHandler({
   obtenerConfig = () => leerConfig(process.env, { requerirCredencial: false }),
   crearBackend = armarBackend,
   crearServidorMcp = crearServidor,
+  crearOauth = crearOauthDelEntorno,
 } = {}) {
   return async function handler(event) {
     const metodo = metodoDe(event);
@@ -120,6 +141,23 @@ export function crearHandler({
        configurado. Si llega hasta acá, se contesta igual y sin tocar la base. */
     if (metodo === 'OPTIONS') return { statusCode: 204, headers: {}, body: '' };
 
+    let config;
+    try {
+      config = obtenerConfig();
+    } catch (error) {
+      return respuestaJson(500, { error: 'La función no está configurada: ' + error.message });
+    }
+
+    /* Rutas del servidor de autorización (descubrimiento, registro, consentimiento,
+       canje y revocación). Van antes del filtro de método porque varias son GET. */
+    const emisor = config.oauthIssuer || urlPublica(event);
+    const configOauth = { ...config, oauthIssuer: emisor };
+    const oauth = crearOauth({ config: configOauth });
+    if (oauth) {
+      const respuesta = await oauth.atender(event);
+      if (respuesta) return respuesta;
+    }
+
     if (metodo !== 'POST') {
       return respuestaJson(
         405,
@@ -128,32 +166,57 @@ export function crearHandler({
       );
     }
 
-    let config;
-    try {
-      config = obtenerConfig();
-    } catch (error) {
-      return respuestaJson(500, { error: 'La función no está configurada: ' + error.message });
-    }
-
-    const credencial = credencialDelPedido(event);
-    if (!credencial) {
-      return respuestaJson(401, {
-        error:
-          'Falta la credencial del usuario: mandá la sesión de Medida Diaria (o un token) en Authorization: Bearer <sesión>.',
-      });
-    }
-
+    /* Dos formas de entrar: un token OAuth emitido acá (mdat_...) o la sesión
+       de Medida Diaria, que sigue funcionando igual que antes. */
     let backend;
-    try {
-      backend = crearBackend({ ...config, credencial });
-    } catch (error) {
-      return respuestaJson(401, { error: error.message || 'Sesión inválida.' });
+    let alcance = null;
+    const autorizacion = valorBearer(event);
+
+    if (esTokenOauth(autorizacion)) {
+      const acceso = oauth ? await oauth.resolverAcceso(autorizacion) : null;
+      if (!acceso) {
+        /* Las Function URLs renombran el header WWW-Authenticate, así que el
+           dato también va en el cuerpo: un cliente que no lo lea del header
+           puede descubrir el servidor de autorización igual. */
+        return respuestaJson(
+          401,
+          {
+            error: 'El token no sirve, venció o fue revocado. Volvé a autorizar el cliente.',
+            resource_metadata: configOauth.oauthIssuer + '/.well-known/oauth-protected-resource',
+          },
+          cabeceraDeAutorizacion(configOauth)
+        );
+      }
+      alcance = acceso.alcance;
+      try {
+        backend = crearBackend({ ...config, credencial: { tipo: 'sesion', valor: acceso.sesion } });
+      } catch (error) {
+        return respuestaJson(401, { error: error.message || 'Sesión inválida.' });
+      }
+    } else {
+      const credencial = credencialDelPedido(event);
+      if (!credencial) {
+        return respuestaJson(
+          401,
+          {
+            error:
+              'Falta la credencial del usuario: mandá la sesión de Medida Diaria (o un token) en Authorization: Bearer <sesión>.',
+          },
+          cabeceraDeAutorizacion(configOauth)
+        );
+      }
+
+      try {
+        backend = crearBackend({ ...config, credencial });
+      } catch (error) {
+        return respuestaJson(401, { error: error.message || 'Sesión inválida.' });
+      }
     }
 
     /* Respuesta por defecto del SDK: un cliente moderno recibe JSON y uno de
        2025 recibe un stream SSE. Las dos cosas llegan completas en el cuerpo de
        la Function URL, porque cada herramienta contesta en un solo mensaje. */
-    const mcp = createMcpHandler(() => crearServidorMcp({ backend, zona: config.zona }), {
+    const mcp = createMcpHandler(() => crearServidorMcp({ backend, zona: config.zona, alcance }), {
       onerror: (error) => console.error('mcp: ' + (error?.message || error)),
     });
 
