@@ -10,10 +10,14 @@ busca las suscripciones en la base y envía el aviso con las claves VAPID.
    `{ "endpoint": "https://...", "token": "<sesión del usuario>" }`, busca esa
    suscripción **con el token del usuario** y le manda el aviso de prueba.
    Responde `{ sent: true, status: 201 }` cuando el servicio de push lo acepta,
-   429 si se pide otra prueba dentro del mismo minuto, 410 si la suscripción
+   429 si se pide otra prueba dentro del mismo minuto (el cuerpo trae `espera`,
+   los segundos que faltan), 410 si la suscripción
    venció, 401 si falta la sesión o el token no vale, y 404 si esa suscripción no
    es de ese usuario. La búsqueda la hace la base con los permisos del usuario
-   (RLS): la función nunca compara dueños a mano ni le cree al navegador.
+   (RLS): la función nunca compara dueños a mano ni le cree al navegador. El
+   límite de una prueba por minuto se reserva con un `update` condicional sobre
+   `last_test_at`, así que es atómico: dos pedidos a la vez no pueden mandar los
+   dos, y el estado vive en la fila, no en la memoria del proceso.
 2. **Recordatorio diario** (invocación programada): cuando el evento **no** es un
    request HTTP (lo dispara EventBridge Scheduler), manda el recordatorio a
    **todas** las suscripciones guardadas y devuelve un resumen:

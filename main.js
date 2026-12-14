@@ -720,6 +720,11 @@ const PUSH_API_URL = process.env.VITE_PUSH_API_URL || '';
 
 const push = { estado: 'revisando', sub: null };
 
+/* Una prueba por vez y una sola espera a la vista. Después de un envío (o de un
+   429) el botón queda bloqueado con la cuenta regresiva, así no se encima un
+   error viejo con un éxito nuevo. */
+const estadoPrueba = { enCurso: false, hasta: 0, timer: null };
+
 function pushSoportado() {
   return (
     'serviceWorker' in navigator &&
@@ -782,7 +787,37 @@ function pintarPush() {
   estado.className = 'small muted ' + par[1];
   toggle.checked = push.estado === 'activado';
   toggle.disabled = push.estado === 'no-soportado' || push.estado === 'bloqueado';
-  prueba.disabled = push.estado !== 'activado';
+  pintarBotonPrueba();
+}
+
+/* Estado del botón de prueba: enviando, esperando con cuenta regresiva, o
+   disponible. Es el único lugar que lo habilita y le cambia el texto. */
+function pintarBotonPrueba() {
+  const boton = $('push-test');
+  if (!boton) return;
+  const faltan = Math.ceil((estadoPrueba.hasta - Date.now()) / 1000);
+  if (estadoPrueba.enCurso) {
+    boton.disabled = true;
+    boton.textContent = 'Enviando...';
+    return;
+  }
+  if (faltan > 0) {
+    boton.disabled = true;
+    boton.textContent = 'Esperá ' + faltan + ' s';
+    return;
+  }
+  boton.disabled = push.estado !== 'activado';
+  boton.textContent = 'Enviarme una prueba';
+  if (estadoPrueba.timer) {
+    clearInterval(estadoPrueba.timer);
+    estadoPrueba.timer = null;
+  }
+}
+
+function bloquearPrueba(segundos) {
+  estadoPrueba.hasta = Date.now() + Math.max(1, Number(segundos) || 1) * 1000;
+  pintarBotonPrueba();
+  if (!estadoPrueba.timer) estadoPrueba.timer = setInterval(pintarBotonPrueba, 1000);
 }
 
 async function actualizarPush() {
@@ -857,12 +892,19 @@ async function desactivarPush() {
 }
 
 async function enviarPruebaPush() {
-  const sub = push.sub || (await suscripcionActual());
-  if (!sub) return say($('push-msg'), 'Primero activá las notificaciones.', 'err');
-  const boton = $('push-test');
-  boton.disabled = true;
-  say($('push-msg'), 'Enviando la prueba...');
+  /* Un toque mientras hay un envío en curso, o durante la espera, no hace nada:
+     así no salen dos pedidos ni dos mensajes que se contradicen. */
+  if (estadoPrueba.enCurso || Date.now() < estadoPrueba.hasta) return;
+  const msg = $('push-msg');
+  estadoPrueba.enCurso = true;
+  pintarBotonPrueba();
+  say(msg, 'Enviando la prueba...');
   try {
+    const sub = push.sub || (await suscripcionActual());
+    if (!sub) {
+      say(msg, 'Primero activá las notificaciones.', 'err');
+      return;
+    }
     /* La función comprueba del lado del servidor que la suscripción sea de tu
        usuario, así que la prueba viaja con la sesión: el token se lo pedimos a
        la base en cada click, nunca se guarda en el código de la app. Va en el
@@ -871,7 +913,7 @@ async function enviarPruebaPush() {
     const { data: sesion, error: errorSesion } = await backend.auth.getSession();
     const token = sesion && sesion.session && sesion.session.access_token;
     if (errorSesion || !token) {
-      say($('push-msg'), 'Tu sesión venció: volvé a entrar y probá de nuevo.', 'err');
+      say(msg, 'Tu sesión venció: volvé a entrar y probá de nuevo.', 'err');
       return;
     }
     const respuesta = await fetch(PUSH_API_URL, {
@@ -881,14 +923,21 @@ async function enviarPruebaPush() {
     });
     const datos = await respuesta.json().catch(() => ({}));
     if (respuesta.ok && datos.sent) {
-      say($('push-msg'), 'El servicio de push aceptó la notificación (' + datos.status + '). Debería llegarte en unos segundos.', 'ok');
+      say(msg, 'El servicio de push aceptó la notificación (' + datos.status + '). Debería llegarte en unos segundos.', 'ok');
+      bloquearPrueba(60);
+    } else if (respuesta.status === 429) {
+      /* No es un error: la prueba anterior ya salió. Se le dice cuánto falta. */
+      const faltan = Number(datos.espera) > 0 ? Number(datos.espera) : 60;
+      say(msg, 'Ya mandamos una prueba hace un momento. Podés mandar otra en ' + faltan + ' segundos.');
+      bloquearPrueba(faltan);
     } else {
-      say($('push-msg'), 'No se pudo enviar: ' + (datos.error || ('error ' + respuesta.status)), 'err');
+      say(msg, 'No se pudo enviar: ' + (datos.error || ('error ' + respuesta.status)), 'err');
     }
   } catch (e) {
-    say($('push-msg'), 'No se pudo enviar: no hay conexión con el servidor de notificaciones.', 'err');
+    say(msg, 'No se pudo enviar: no hay conexión con el servidor de notificaciones.', 'err');
   } finally {
-    boton.disabled = push.estado !== 'activado';
+    estadoPrueba.enCurso = false;
+    pintarBotonPrueba();
   }
 }
 

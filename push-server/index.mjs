@@ -144,6 +144,55 @@ async function enviarRecordatorios() {
   return resumen;
 }
 
+/* Reserva el turno antes de mandar. La base acepta el cambio solo si esa
+   suscripción no se probó en el último minuto, así que el update condicional es
+   atómico: dos pedidos a la vez, o dos instancias de la función, no pueden
+   mandar los dos. El estado vive en la fila (last_test_at), nunca en la memoria
+   del proceso. Devuelve { tomada } o { error }. */
+async function reservarTurno(cliente, id) {
+  const ahora = new Date().toISOString();
+  const desde = new Date(Date.now() - ESPERA_ENTRE_PRUEBAS_MS).toISOString();
+  try {
+    /* Suscripción que nunca se probó. */
+    let { data, error } = await cliente
+      .from('push_subscriptions')
+      .update({ last_test_at: ahora })
+      .eq('id', id)
+      .is('last_test_at', null)
+      .select('id');
+    if (error) return { error: error.message || 'error' };
+    if (data && data.length) return { tomada: true };
+
+    /* Ya probada, pero hace más del minuto que se espera. */
+    ({ data, error } = await cliente
+      .from('push_subscriptions')
+      .update({ last_test_at: ahora })
+      .eq('id', id)
+      .lt('last_test_at', desde)
+      .select('id'));
+    if (error) return { error: error.message || 'error' };
+    return { tomada: Boolean(data && data.length) };
+  } catch (e) {
+    return { error: (e && e.message) || 'error' };
+  }
+}
+
+/* Cuántos segundos faltan para poder pedir otra prueba, leído de la fila. */
+async function segundosQueFaltan(cliente, id) {
+  try {
+    const { data } = await cliente
+      .from('push_subscriptions')
+      .select('last_test_at')
+      .eq('id', id)
+      .limit(1);
+    const ultima = data && data[0] && data[0].last_test_at ? new Date(data[0].last_test_at).getTime() : 0;
+    if (!ultima) return 1;
+    return Math.max(1, Math.ceil((ESPERA_ENTRE_PRUEBAS_MS - (Date.now() - ultima)) / 1000));
+  } catch (e) {
+    return Math.ceil(ESPERA_ENTRE_PRUEBAS_MS / 1000);
+  }
+}
+
 export const handler = async (event) => {
   const esHttp = Boolean(event && (event.requestContext || event.httpMethod));
 
@@ -181,7 +230,7 @@ export const handler = async (event) => {
   try {
     const { data: filas, error } = await delUsuario
       .from('push_subscriptions')
-      .select('id, endpoint, p256dh_key, auth_key, last_test_at')
+      .select('id, endpoint, p256dh_key, auth_key')
       .eq('endpoint', endpoint)
       .limit(1);
 
@@ -199,9 +248,17 @@ export const handler = async (event) => {
      existe o es de otra persona. Las dos cosas son un 404 para quien llama. */
   if (!fila) return responder(404, { error: 'Esa suscripción no está registrada a tu usuario' });
 
-  const ultima = fila.last_test_at ? new Date(fila.last_test_at).getTime() : 0;
-  if (ultima && Date.now() - ultima < ESPERA_ENTRE_PRUEBAS_MS) {
-    return responder(429, { error: 'Esperá un minuto antes de mandar otra prueba' });
+  /* El turno se reserva en la base, con un update condicional: si ya hubo una
+     prueba en el último minuto, la reserva no entra y no se manda nada. */
+  const reserva = await reservarTurno(delUsuario, fila.id);
+  if (reserva.error) {
+    return responder(500, { error: 'No se pudo reservar la prueba: ' + reserva.error });
+  }
+  if (!reserva.tomada) {
+    /* No es una falla: la prueba anterior ya salió. Se devuelve cuánto falta
+       para que la app lo muestre en vez de un error que después se contradice. */
+    const faltan = await segundosQueFaltan(delUsuario, fila.id);
+    return responder(429, { error: 'Ya se mandó una prueba hace un momento', espera: faltan });
   }
 
   try {
@@ -210,11 +267,6 @@ export const handler = async (event) => {
       JSON.stringify(AVISO_PRUEBA),
       { TTL: 60, urgency: 'high' }
     );
-    const { error: errorMarca } = await delUsuario
-      .from('push_subscriptions')
-      .update({ last_test_at: new Date().toISOString() })
-      .eq('id', fila.id);
-    if (errorMarca) console.warn('no se pudo guardar last_test_at', errorMarca.message);
     return responder(200, { sent: true, status: respuesta.statusCode });
   } catch (e) {
     const codigo = e && e.statusCode;
@@ -226,6 +278,9 @@ export const handler = async (event) => {
         error: 'La suscripción venció: volvé a activar las notificaciones',
       });
     }
+    /* El envío falló de verdad: se libera el turno para que pueda reintentar en
+       seguida, sin esperar el minuto. */
+    await delUsuario.from('push_subscriptions').update({ last_test_at: null }).eq('id', fila.id);
     return responder(502, {
       sent: false,
       status: codigo || 0,
