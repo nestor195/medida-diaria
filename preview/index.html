@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <script src="./pwa.js" defer></script>
+    <title>Medida Diaria</title>
+    <meta name="description" content="Medida Diaria: registro de mediciones de salud (presión arterial, glucosa y peso)" />
+    <meta name="theme-color" content="#14584c" />
+    <script type="module" crossorigin src="./assets/index-CFNs3hLL.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-dEhaBiSB.css">
+  </head>
+  <body>
+    <div id="splash" class="splash"><div class="splash-inner"><div class="splash-mark">MD</div><p class="splash-name">Medida Diaria</p><p class="splash-version">v<span data-version></span></p></div></div>
+
+    <!-- ================= entrar ================= -->
+    <div id="auth-screen" class="auth-screen hidden">
+      <div class="auth">
+        <div class="mark">MD</div>
+        <h1>Medida Diaria</h1>
+        <p class="lead">Presión, glucosa y peso, todos los días.</p>
+
+        <div class="auth-tabs" role="tablist" aria-label="Entrar o crear cuenta">
+          <button type="button" class="auth-tab active" data-auth-tab="entrar" role="tab" aria-selected="true">Entrar</button>
+          <button type="button" class="auth-tab" data-auth-tab="crear" role="tab" aria-selected="false">Crear cuenta</button>
+        </div>
+
+        <form id="auth-form" autocomplete="on">
+          <div class="fields one">
+            <label class="f" for="auth-email"><span>Email</span>
+              <input id="auth-email" type="email" autocomplete="email" placeholder="tu@email.com" required />
+            </label>
+          </div>
+          <div class="fields one">
+            <label class="f" for="auth-password"><span>Contraseña</span>
+              <span class="pw">
+                <input id="auth-password" type="password" autocomplete="current-password" placeholder="Tu contraseña" required />
+                <button class="toggle" type="button" id="pw-toggle" aria-label="Mostrar la contraseña">Mostrar</button>
+              </span>
+            </label>
+          </div>
+          <button id="auth-submit" class="btn primary block" type="submit" style="margin-top:18px">Entrar</button>
+          <p id="auth-msg" class="msg" aria-live="polite"></p>
+          <button id="auth-resend" class="btn line block hidden" type="button">Reenviar el mail de confirmación</button>
+          <div class="center"><button id="forgot-password-link" class="btn text" type="button">Olvidé mi contraseña</button></div>
+        </form>
+
+        <p class="demo">Es una app de prueba: los datos pueden borrarse sin aviso. No cargues tus mediciones reales.</p>
+        <p class="demo">Cada cuenta ve solo sus propias mediciones.</p>
+      </div>
+    </div>
+
+    <!-- ================= recuperar contraseña ================= -->
+    <div id="reset-screen" class="auth-screen hidden">
+      <div class="auth">
+        <div class="mark">MD</div>
+        <h1>Recuperar contraseña</h1>
+        <p class="lead">Te mandamos un enlace para elegir una nueva.</p>
+        <form id="reset-request-form">
+          <div class="fields one">
+            <label class="f" for="reset-email"><span>Email</span>
+              <input id="reset-email" type="email" autocomplete="email" placeholder="tu@email.com" required />
+            </label>
+          </div>
+          <button id="reset-request-submit" class="btn primary block" type="submit" style="margin-top:18px">Enviar instrucciones</button>
+          <p id="reset-request-msg" class="msg" aria-live="polite"></p>
+          <div class="center"><button id="reset-back" class="btn text" type="button">Volver a entrar</button></div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ================= elegir contraseña nueva ================= -->
+    <div id="reset-password-screen" class="auth-screen hidden">
+      <div class="auth">
+        <div class="mark">MD</div>
+        <h1>Elegí una contraseña nueva</h1>
+        <p class="lead">Usá al menos 8 caracteres.</p>
+        <form id="reset-password-form">
+          <div class="fields one">
+            <label class="f" for="new-password"><span>Nueva contraseña</span>
+              <span class="pw">
+                <input id="new-password" type="password" autocomplete="new-password" minlength="8" required />
+                <button class="toggle" type="button" id="pw-toggle-1" aria-label="Mostrar la contraseña">Mostrar</button>
+              </span>
+            </label>
+          </div>
+          <div class="fields one">
+            <label class="f" for="new-password-confirm"><span>Repetí la contraseña</span>
+              <span class="pw">
+                <input id="new-password-confirm" type="password" autocomplete="new-password" minlength="8" required />
+                <button class="toggle" type="button" id="pw-toggle-2" aria-label="Mostrar la contraseña">Mostrar</button>
+              </span>
+            </label>
+          </div>
+          <button id="reset-password-submit" class="btn primary block" type="submit" style="margin-top:18px">Guardar contraseña</button>
+          <p id="reset-password-msg" class="msg" aria-live="polite"></p>
+        </form>
+      </div>
+    </div>
+
+    <!-- ================= app ================= -->
+    <div id="app" class="app hidden">
+      <main class="main">
+        <!-- ---------- hoy ---------- -->
+        <section id="pane-hoy" class="pane active">
+          <div class="wrap">
+            <header class="top">
+              <div><p class="when" id="hoy-fecha"></p><h1>Hoy</h1></div>
+              <p class="side" id="hoy-count"></p>
+            </header>
+
+            <div class="reading">
+              <div class="reading-head">
+                <div>
+                  <p class="kicker" id="hero-kicker">Última medición</p>
+                  <div class="num" id="hero-num">—</div>
+                </div>
+                <span class="badge" id="hero-badge" hidden></span>
+              </div>
+              <p class="meta" id="hero-meta"></p>
+              <div class="gauge" id="hero-gauge"></div>
+            </div>
+
+            <div class="summary">
+              <p id="resumen-txt"></p>
+            </div>
+
+            <div class="sec-head">
+              <h2>Historial</h2>
+              <div class="seg icons" role="group" aria-label="Cómo ver el historial">
+                <button type="button" class="view-btn active" data-view="lista" aria-label="Ver como lista" aria-pressed="true"><svg class="i" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h.01" /> <path d="M3 12h.01" /> <path d="M3 19h.01" /> <path d="M8 5h13" /> <path d="M8 12h13" /> <path d="M8 19h13" /></svg></button>
+                <button type="button" class="view-btn" data-view="grafico" aria-label="Ver como gráfico" aria-pressed="false"><svg class="i" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16" /> <path d="m19 9-5 5-4-4-3 3" /></svg></button>
+              </div>
+            </div>
+
+            <div class="filters">
+              <div class="sel">
+                <svg class="i lead" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5" /> <path d="M3.22 13H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27" /></svg>
+                <select id="filtro-tipo" aria-label="Tipo de medición"></select>
+                <svg class="i caret" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              </div>
+              <div class="seg" role="group" aria-label="Rango de tiempo">
+                <button type="button" class="range-btn active" data-rango="semana">7 días</button>
+                <button type="button" class="range-btn" data-rango="mes">1 mes</button>
+                <button type="button" class="range-btn" data-rango="seisMeses">6 meses</button>
+              </div>
+            </div>
+
+            <div class="nav-range">
+              <button type="button" id="btn-prev" class="arrow" aria-label="Rango anterior"><svg class="i" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg></button>
+              <span id="rango-label" class="lbl"><svg class="i" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v3" /> <path d="M16 2v3" /> <rect x="3" y="3" width="18" height="18" rx="2" /> <path d="M3 9h18" /> <path d="M8 13h.01" /> <path d="M12 13h.01" /> <path d="M16 13h.01" /> <path d="M8 17h.01" /> <path d="M12 17h.01" /> <path d="M16 17h.01" /></svg><span id="rango-txt"></span></span>
+              <button type="button" id="btn-next" class="arrow" aria-label="Rango siguiente" disabled><svg class="i" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></button>
+            </div>
+
+            <div id="lista-view" class="lista-view">
+              <div id="mediciones-list" class="mediciones-list"></div>
+              <div id="empty-state" class="empty hidden">
+                <span class="ico-lg"><svg class="i" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" /></svg></span>
+                <p id="empty-text"></p>
+                <button type="button" class="btn primary" id="empty-add">Agregar una medición</button>
+              </div>
+            </div>
+
+            <div id="grafico-view" class="grafico-view hidden">
+              <div class="chart-card">
+                <div id="chart" class="chart"></div>
+                <div id="chart-tip" class="chart-tip hidden"></div>
+                <div id="chart-empty" class="empty hidden"><p id="chart-empty-text"></p></div>
+              </div>
+              <p id="chart-nota" class="chart-nota"></p>
+            </div>
+
+            <p class="tiny" id="nota-refs">Referencias orientativas para adultos: presión normal por debajo de 120/80 y alta desde 140/90; glucosa normal entre 70 y 99 mg/dL. No reemplazan la opinión de tu médico.</p>
+          </div>
+        </section>
+
+        <!-- ---------- ajustes ---------- -->
+        <section id="pane-ajustes" class="pane">
+          <div class="wrap" id="aj-lista">
+            <header class="top"><div><h1>Ajustes</h1></div></header>
+            <div class="rows">
+              <button class="row" type="button" data-aj="notificaciones">
+                <span class="ico"><svg class="i" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0" /> <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" /></svg></span>
+                <span><span class="k">Notificaciones</span><span class="v" id="aj-push-estado">Revisando...</span></span>
+                <span class="end"><svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></span>
+              </button>
+              <button class="row" type="button" data-aj="conectar">
+                <span class="ico"><svg class="i" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8" /> <rect width="16" height="12" x="4" y="8" rx="2" /> <path d="M2 14h2" /> <path d="M20 14h2" /> <path d="M15 13v2" /> <path d="M9 13v2" /></svg></span>
+                <span><span class="k">Conectar una IA</span><span class="v">Dirección y sesión para una IA de confianza</span></span>
+                <span class="end"><svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></span>
+              </button>
+              <button class="row" type="button" data-aj="cuenta">
+                <span class="ico"><svg class="i" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" /> <circle cx="12" cy="7" r="4" /></svg></span>
+                <span><span class="k">Cuenta</span><span class="v" id="user-email"></span></span>
+                <span class="end"><svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></span>
+              </button>
+              <button class="row" type="button" data-aj="acerca">
+                <span class="ico"><svg class="i" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="M12 16v-4" /> <path d="M12 8h.01" /></svg></span>
+                <span><span class="k">Acerca de</span><span class="v">Versión <span data-version></span></span></span>
+                <span class="end"><svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></span>
+              </button>
+            </div>
+            <p class="tiny">Cada cuenta ve solo sus propias mediciones. Medida Diaria es una demo de portfolio: los valores de referencia son orientativos y no reemplazan la opinión de tu médico.</p>
+          </div>
+
+          <div class="wrap hidden" id="aj-notificaciones">
+            <button class="back" type="button" data-aj-back><svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>Ajustes</button>
+            <header class="top"><div><h1>Notificaciones</h1></div></header>
+            <div class="switch-row">
+              <div>
+                <p class="t">Recibir notificaciones</p>
+                <p class="s" id="push-estado">Revisando el estado...</p>
+              </div>
+              <label class="switch" for="push-toggle">
+                <input id="push-toggle" type="checkbox" />
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+            <p class="hint">Te avisamos cuando la app tenga algo para mostrarte, aunque esté cerrada. Se configura por navegador: si entrás desde otro dispositivo, activalo ahí también.</p>
+            <button id="push-test" class="btn line block" type="button" disabled style="margin-top:18px">Enviarme una prueba</button>
+            <p id="push-msg" class="msg" aria-live="polite"></p>
+            <p class="tiny">Las notificaciones usan Web Push: el navegador guarda una suscripción y el aviso llega por el servicio de push del navegador. En iPhone y iPad solo funcionan si la app está instalada en la pantalla de inicio (Compartir → Agregar a inicio). Si no llegan, revisá que el navegador no tenga bloqueadas las notificaciones para este sitio.</p>
+          </div>
+
+          <div class="wrap hidden" id="aj-conectar">
+            <button class="back" type="button" data-aj-back><svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>Ajustes</button>
+            <header class="top"><div><h1>Conectar una IA</h1></div></header>
+            <p class="hint" style="margin-top:0">Si querés que una IA de confianza (Claude, por ejemplo) consulte o cargue tus mediciones, necesita dos datos: la dirección del servidor y tu sesión.</p>
+            <p class="etiqueta">1. Dirección del servidor</p>
+            <div class="server-row">
+              <code id="mcp-url">https://ycawokn6tyvoq6xbm523euvwbi0masge.lambda-url.us-east-2.on.aws/</code>
+              <button id="url-copiar" class="btn line" type="button">Copiar</button>
+            </div>
+            <p id="url-msg" class="msg" aria-live="polite"></p>
+            <p class="etiqueta">2. Tu sesión</p>
+            <button id="sesion-copiar" class="btn line block" type="button">Copiar mi sesión</button>
+            <p id="sesion-msg" class="msg" aria-live="polite"></p>
+            <p class="etiqueta">3. Pegá las dos en la configuración de tu IA</p>
+            <p class="warn-line"><svg class="i" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /> <path d="M12 9v4" /> <path d="M12 17h.01" /></svg><span>La sesión es una credencial: quien la tenga puede ver y cargar tus mediciones. No la compartas ni la pegues en un chat. Dura siete días; cuando venza, copiala de nuevo.</span></p>
+          </div>
+
+          <div class="wrap hidden" id="aj-cuenta">
+            <button class="back" type="button" data-aj-back><svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>Ajustes</button>
+            <header class="top"><div><h1>Cuenta</h1></div></header>
+            <p class="etiqueta">Sesión iniciada como</p>
+            <p class="hint" style="margin-top:0;font-size:14px;color:var(--ink)" id="menu-email"></p>
+            
+            <button class="row" type="button" id="tema-row" style="border-top:1px solid var(--rule)">
+              <span class="ico"><svg class="i" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v2" /> <path d="M14.837 16.385a6 6 0 1 1-7.223-7.222c.624-.147.97.66.715 1.248a4 4 0 0 0 5.26 5.259c.589-.255 1.396.09 1.248.715" /> <path d="M16 12a4 4 0 0 0-4-4" /> <path d="m19 5-1.256 1.256" /> <path d="M20 12h2" /></svg></span>
+              <span><span class="k">Apariencia</span><span class="v" id="tema-txt">Según el sistema</span></span>
+              <span class="end"><svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></span>
+            </button>
+            <p class="etiqueta" style="margin-top:26px">Sesión</p>
+            <button id="logout-btn" class="btn line block" type="button" style="color:var(--alert)">Cerrar sesión</button>
+            <p class="hint">Para cambiar la contraseña, cerrá sesión y usá "Olvidé mi contraseña" en la pantalla de entrada.</p>
+          </div>
+
+          <div class="wrap hidden" id="aj-acerca">
+            <button class="back" type="button" data-aj-back><svg class="i" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>Ajustes</button>
+            <header class="top"><div><h1>Acerca de</h1></div></header>
+            <p class="hint" style="margin-top:0">Medida Diaria <span data-version></span>. Registro de presión arterial, glucosa y peso. Cada cuenta guarda y ve solo sus propias mediciones.</p>
+            <p class="etiqueta">Cómo funciona</p>
+            <p class="hint" style="margin-top:0">Las notificaciones usan Web Push: el navegador guarda una suscripción y el aviso llega por el servicio del navegador. La sesión que copiás en Conectar una IA es la que usa la otra aplicación para leer y cargar tus mediciones.</p>
+            <p class="etiqueta">Aviso</p>
+            <p class="hint" style="margin-top:0">Es una demo de portfolio: los datos pueden borrarse sin aviso, así que no cargues mediciones reales. Los valores y colores de referencia son orientativos y no reemplazan la opinión de tu médico.</p>
+            <p class="tiny">Desplegada en <a href="https://aws.amazon.com/amplify/" target="_blank" rel="noreferrer" style="color:inherit">AWS Amplify</a>.</p>
+          </div>
+        </section>
+      </main>
+
+      <nav class="tabs" aria-label="Secciones">
+        <button class="tab active" data-tab="hoy" type="button"><svg class="i" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /> <path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg><span>Hoy</span></button>
+        <button class="tab" data-tab="ajustes" type="button"><svg class="i" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /> <circle cx="12" cy="12" r="3" /></svg><span>Ajustes</span></button>
+        <button class="add" type="button" id="btn-agregar"><svg class="i" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /> <path d="M12 5v14" /></svg>Agregar</button>
+      </nav>
+    </div>
+
+    <!-- ================= agregar medición ================= -->
+    <div id="sheet-agregar" class="sheet-bg hidden">
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="ag-t">
+        <div class="sheet-head">
+          <div><h2 id="ag-t">Nueva medición</h2><p class="sub" id="ag-sub"></p></div>
+          <button class="x" type="button" id="ag-cerrar" aria-label="Cerrar"><svg class="i" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></svg></button>
+        </div>
+        <div class="chips" id="tipo-chips" role="group" aria-label="Tipo de medición"></div>
+        <form id="form-medicion" novalidate>
+          <div id="valores" class="values"></div>
+          <div class="repeat-row"><button class="btn text" type="button" id="btn-ultima"><svg class="i" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /> <path d="M3 3v5h5" /></svg>Usar la última</button></div>
+          <div class="fields one">
+            <label class="f" for="fecha"><span>Fecha y hora</span><input id="fecha" type="datetime-local" required /></label>
+          </div>
+          <div class="fields one">
+            <label class="f" for="obs"><span>Nota <em style="font-style:normal;color:var(--ink-3)">(opcional)</em></span><textarea id="obs" rows="2" placeholder="Antes de comer, después de caminar"></textarea></label>
+          </div>
+          <div class="sheet-foot">
+            <button class="btn line" type="button" id="ag-cancelar">Cancelar</button>
+            <button class="btn primary" type="submit">Guardar medición</button>
+          </div>
+          <p id="form-msg" class="msg" aria-live="polite"></p>
+        </form>
+      </div>
+    </div>
+
+    <!-- ================= editar ================= -->
+    <div id="modal-edit" class="sheet-bg hidden">
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="ed-t">
+        <div class="sheet-head">
+          <div><h2 id="ed-t">Editar medición</h2><p class="sub" id="ed-sub"></p></div>
+          <button class="x" type="button" data-close="modal-edit" aria-label="Cerrar"><svg class="i" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></svg></button>
+        </div>
+        <div id="edit-valores" class="values"></div>
+        <div class="fields one">
+          <label class="f" for="edit-fecha"><span>Fecha y hora</span><input id="edit-fecha" type="datetime-local" /></label>
+        </div>
+        <div class="fields one">
+          <label class="f" for="edit-obs"><span>Nota</span><textarea id="edit-obs" rows="2" placeholder="Sin nota"></textarea></label>
+        </div>
+        <p id="edit-msg" class="msg" aria-live="polite"></p>
+        <div class="sheet-foot">
+          <button class="btn line" type="button" data-close="modal-edit">Cancelar</button>
+          <button class="btn primary" type="button" id="edit-save">Guardar cambios</button>
+        </div>
+        <div class="center" style="margin-top:6px"><button class="btn text danger" type="button" id="edit-borrar">Eliminar esta medición</button></div>
+      </div>
+    </div>
+
+    <!-- ================= eliminar ================= -->
+    <div id="modal-confirm" class="sheet-bg hidden">
+      <div class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+        <div class="sheet-head">
+          <h2 id="confirm-title">Eliminar medición</h2>
+          <button class="x" type="button" data-close="modal-confirm" aria-label="Cerrar"><svg class="i" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></svg></button>
+        </div>
+        <p id="confirm-text">¿Querés eliminar esta medición? No se puede deshacer.</p>
+        <div class="sheet-foot">
+          <button class="btn line" type="button" data-close="modal-confirm">Cancelar</button>
+          <button class="btn danger" type="button" id="confirm-delete">Eliminar</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"><span id="toast-text"></span><button id="toast-action" class="toast-action hidden" type="button">Deshacer</button></div>
+  </body>
+</html>
