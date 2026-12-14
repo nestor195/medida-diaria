@@ -1,6 +1,7 @@
 import { createClient } from '@aws-amplifygen3/backend-client-js';
 import './styles.css';
 import { leerSesion, vencimientoDeSesion, formatearVencimiento, copiarTexto } from './sesion-para-ia.js';
+import { ico } from './iconos.js';
 
 /* ============================================================
    Medida Diaria — registro de mediciones de salud
@@ -22,7 +23,7 @@ const state = {
   authMode: 'entrar',
   hist: { tipoId: null, rango: 'semana', offset: 0, vista: 'lista', rows: [] },
   editando: null,
-  quick: { key: null },
+  formTipo: null,
   toastTimer: null,
 };
 
@@ -47,6 +48,7 @@ function toLocalInput(date) {
 }
 
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const MESES_LARGOS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
 function fmtCorto(fecha, conAnio) {
   const d = new Date(fecha);
@@ -116,6 +118,24 @@ function nombreTipo(tipo) {
   return tipo.id === 'presion' ? 'Presión arterial' : tipo.nombre;
 }
 
+/* En el filtro y en los botones de tipo no entra el nombre largo. */
+/* El icono de la izquierda del filtro sigue al tipo elegido. */
+function pintarIconoFiltro(tipo) {
+  const lead = document.querySelector('.sel .i.lead');
+  if (!lead || !tipo) return;
+  const caja = document.createElement('div');
+  caja.innerHTML = ico(iconoTipo(tipo.id), 16, 1.8);
+  const svg = caja.querySelector('svg');
+  if (!svg) return;
+  lead.setAttribute('viewBox', svg.getAttribute('viewBox') || '0 0 24 24');
+  lead.innerHTML = svg.innerHTML;
+}
+
+function nombreCorto(tipo) {
+  if (!tipo) return '';
+  return tipo.id === 'presion' ? 'Presión' : tipo.nombre;
+}
+
 /* Rangos de referencia (criterios generales para adultos). */
 function estadoDe(tipoId, v, v2) {
   const valor = Number(v);
@@ -164,10 +184,12 @@ async function mostrarApp(email) {
   $('app').classList.remove('hidden');
   $('splash').classList.add('hidden');
   $('user-email').textContent = email || '';
-  $('menu-email').textContent = email || '';
+  const cuenta = $('menu-email');
+  if (cuenta) cuenta.textContent = email || '';
   await cargarTipos();
-  prepararFormulario();
+  prepararHoja();
   await cargarHistorial();
+  await pintarHero(tipoHistorial());
   await actualizarPush();
 }
 
@@ -183,8 +205,9 @@ async function cargarTipos() {
     return;
   }
   state.tipos = data || [];
-  llenarSelectTipos($('tipo-select'), state.hist.tipoId);
+  renderChips();
   llenarSelectTipos($('filtro-tipo'), state.hist.tipoId);
+  pintarIconoFiltro(tipoPorId($('filtro-tipo').value));
 }
 
 function llenarSelectTipos(select, preferido) {
@@ -194,7 +217,7 @@ function llenarSelectTipos(select, preferido) {
   for (const t of state.tipos) {
     const opt = document.createElement('option');
     opt.value = t.id;
-    opt.textContent = nombreTipo(t);
+    opt.textContent = nombreCorto(t);
     select.appendChild(opt);
   }
   if (anterior && state.tipos.some((t) => t.id === anterior)) select.value = anterior;
@@ -202,10 +225,43 @@ function llenarSelectTipos(select, preferido) {
 
 /* ---------------- formulario nueva medición ---------------- */
 
-function prepararFormulario() {
-  const tipoId = leerClave(CLAVE_TIPO) || (state.tipos[0] && state.tipos[0].id);
-  if (tipoId) $('tipo-select').value = tipoId;
-  renderValores($('valores'), tipoPorId($('tipo-select').value), {}, 'f');
+function iconoTipo(id) {
+  if (id === 'presion') return 'heart-pulse';
+  if (id === 'glucosa') return 'droplet';
+  if (id === 'peso') return 'scale';
+  return 'activity';
+}
+
+function renderChips() {
+  const host = $('tipo-chips');
+  if (!host) return;
+  host.innerHTML = '';
+  for (const t of state.tipos) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip';
+    b.dataset.tipo = t.id;
+    b.setAttribute('aria-pressed', String(t.id === state.formTipo));
+    b.innerHTML = ico(iconoTipo(t.id), 15, 1.8) + esc(nombreCorto(t));
+    b.addEventListener('click', () => elegirTipoForm(t.id));
+    host.appendChild(b);
+  }
+}
+
+function elegirTipoForm(id) {
+  state.formTipo = id;
+  $$('.chip').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tipo === id)));
+  renderValores($('valores'), tipoPorId(id), {}, 'f');
+  guardarClave(CLAVE_TIPO, id);
+  say($('form-msg'), '');
+}
+
+function prepararHoja() {
+  const guardado = leerClave(CLAVE_TIPO) || state.formTipo;
+  const valido = state.tipos.some((t) => t.id === guardado) ? guardado : (state.tipos[0] && state.tipos[0].id) || null;
+  state.formTipo = valido;
+  renderChips();
+  renderValores($('valores'), tipoPorId(state.formTipo), {}, 'f');
   $('fecha').value = toLocalInput(new Date());
 }
 
@@ -217,28 +273,27 @@ function renderValores(host, tipo, valores, prefijo) {
   const pre = prefijo || 'f';
   if (tipo.requiere_dos_valores) {
     host.className = 'values three';
-    host.appendChild(campoNumero(pre + '-v1', 'Sistólica', tipo.unidad, v.valor, '120'));
-    host.appendChild(campoNumero(pre + '-v2', 'Diastólica', tipo.unidad, v.valor2, '80'));
-    host.appendChild(campoNumero(pre + '-pulso', 'Pulso (opcional)', 'lpm', v.pulso, '70'));
+    host.appendChild(campoNumero(pre + '-v1', 'Sistólica', tipo.unidad, v.valor));
+    host.appendChild(campoNumero(pre + '-v2', 'Diastólica', tipo.unidad, v.valor2));
+    host.appendChild(campoNumero(pre + '-pulso', 'Pulso', 'lpm', v.pulso));
   } else {
     host.className = 'values';
-    host.appendChild(campoNumero(pre + '-v1', `Valor (${tipo.unidad})`, '', v.valor, tipo.id === 'glucosa' ? '95' : '75'));
+    host.appendChild(campoNumero(pre + '-v1', 'Valor', tipo.unidad, v.valor));
   }
 }
 
-function campoNumero(id, label, unidad, valor, placeholder) {
+function campoNumero(id, label, unidad, valor) {
   const wrap = document.createElement('div');
   wrap.className = 'field';
   const lab = document.createElement('label');
   lab.setAttribute('for', id);
-  lab.textContent = unidad ? `${label} — ${unidad}` : label;
+  lab.textContent = unidad ? `${label}, ${unidad}` : label;
   const input = document.createElement('input');
   input.id = id;
   input.type = 'number';
   input.inputMode = 'decimal';
   input.step = 'any';
   input.min = '0';
-  input.placeholder = placeholder || '';
   if (valor != null && valor !== '') input.value = valor;
   wrap.append(lab, input);
   return wrap;
@@ -246,7 +301,7 @@ function campoNumero(id, label, unidad, valor, placeholder) {
 
 async function guardarMedicion(event) {
   event.preventDefault();
-  const tipo = tipoPorId($('tipo-select').value);
+  const tipo = tipoPorId(state.formTipo);
   const msg = $('form-msg');
   if (!tipo) return say(msg, 'Elegí un tipo de medición.', 'err');
 
@@ -270,141 +325,159 @@ async function guardarMedicion(event) {
   };
 
   say(msg, 'Guardando...');
-  const { error } = await backend.from('mediciones').insert(row);
-  if (error) return say(msg, 'No se pudo guardar: ' + (error.message || error.code || 'error'), 'err');
-
-  say(msg, 'Medición guardada.', 'ok');
-  $('obs').value = '';
-  $('fecha').value = toLocalInput(new Date());
-  renderValores($('valores'), tipo, {}, 'f');
-  guardarClave(CLAVE_TIPO, tipo.id);
-  showToast('Medición guardada');
-  await cargarHistorial();
-}
-
-/* ---------------- carga rápida ---------------- */
-
-function abrirQuick(key) {
-  const tipo = tipoPorId(key);
-  if (!tipo) return;
-  state.quick.key = key;
-  $$('.quick-btn').forEach((b) => b.classList.toggle('active', b.dataset.quick === key));
-  const panel = $('quick-panel');
-  panel.classList.remove('hidden');
-
-  const dos = key === 'presion';
-  panel.innerHTML =
-    '<div class="quick-last" id="q-last"></div>' +
-    '<div class="quick-fields' + (dos ? ' three' : '') + '">' +
-    (dos
-      ? '<div><label for="q-sys">Sistólica</label><input id="q-sys" type="number" inputmode="numeric" placeholder="120"></div>' +
-        '<div><label for="q-dia">Diastólica</label><input id="q-dia" type="number" inputmode="numeric" placeholder="80"></div>' +
-        '<div><label for="q-pul">Pulso</label><input id="q-pul" type="number" inputmode="numeric" placeholder="70"></div>'
-      : '<div><label for="q-val">Glucosa (mg/dL)</label><input id="q-val" type="number" inputmode="decimal" placeholder="95"></div>') +
-    '</div>' +
-    '<div class="quick-when"><span>Hora: <b id="q-when-txt">ahora</b></span>' +
-    '<button type="button" id="q-when-btn">Cambiar</button>' +
-    '<input type="datetime-local" id="q-when" class="hidden"></div>' +
-    '<button type="button" class="btn primary block quick-save" id="q-save">Guardar</button>' +
-    '<p id="q-msg" class="msg"></p>';
-
-  const when = $('q-when');
-  $('q-when-btn').addEventListener('click', () => {
-    const oculto = when.classList.toggle('hidden');
-    if (!oculto) { when.value = toLocalInput(new Date()); $('q-when-txt').textContent = 'elegida'; }
-    else { $('q-when-txt').textContent = 'ahora'; }
-  });
-  $('q-save').addEventListener('click', () => guardarQuick(tipo));
-  [dos ? 'q-sys' : 'q-val', 'q-dia', 'q-pul', 'q-val'].forEach((id) => {
-    const el = $(id);
-    if (el) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); guardarQuick(tipo); } });
-  });
-  cargarUltima(tipo);
-}
-
-async function cargarUltima(tipo) {
-  const box = $('q-last');
-  if (!box) return;
-  const { data, error } = await backend
-    .from('mediciones')
-    .select('id, valor, valor2, pulso, unidad, fecha_hora')
-    .eq('tipo_id', tipo.id)
-    .order('fecha_hora', { ascending: false })
-    .limit(1);
-  if (error || !data || !data.length) {
-    box.textContent = 'Todavía no hay mediciones de este tipo.';
-    return;
-  }
-  const u = data[0];
-  const txt = tipo.requiere_dos_valores
-    ? `${u.valor}/${u.valor2}` + (u.pulso ? ` · pulso ${u.pulso}` : '')
-    : `${u.valor} ${u.unidad}`;
-  box.innerHTML = `<span>Última: <b>${esc(txt)}</b> (${esc(fmtLargo(u.fecha_hora))})</span>` +
-    '<button type="button" id="q-repeat">Repetir</button>';
-  $('q-repeat').addEventListener('click', () => {
-    if (tipo.requiere_dos_valores) {
-      $('q-sys').value = u.valor; $('q-dia').value = u.valor2; $('q-pul').value = u.pulso || '';
-      $('q-sys').focus();
-    } else {
-      $('q-val').value = u.valor; $('q-val').focus();
-    }
-  });
-}
-
-async function guardarQuick(tipo) {
-  const msg = $('q-msg');
-  const dos = tipo.requiere_dos_valores;
-  const valor = num(dos ? $('q-sys').value : $('q-val').value);
-  const valor2 = dos ? num($('q-dia').value) : null;
-  const pulso = dos && $('q-pul') ? num($('q-pul').value) : null;
-  if (valor == null) return say(msg, 'Falta el valor.', 'err');
-  if (dos && valor2 == null) return say(msg, 'Faltan la sistólica o la diastólica.', 'err');
-
-  const when = $('q-when').value;
-  const row = {
-    tipo_id: tipo.id,
-    valor,
-    valor2: dos ? valor2 : null,
-    pulso: pulso != null ? Math.round(pulso) : null,
-    unidad: tipo.unidad,
-    fecha_hora: new Date(when || new Date()).toISOString(),
-    observacion: null,
-  };
-
-  say(msg, 'Guardando...');
   const { data, error } = await backend.from('mediciones').insert(row).select('id');
   if (error) return say(msg, 'No se pudo guardar: ' + (error.message || error.code || 'error'), 'err');
   const id = data && data[0] ? data[0].id : null;
 
   say(msg, '');
-  const texto = dos ? `${valor}/${valor2}` : `${valor} ${tipo.unidad}`;
+  cerrarAgregar();
+  const texto = tipo.requiere_dos_valores ? `${valor}/${valor2}` : `${valor} ${tipo.unidad}`;
   showToast(`Guardado: ${texto}`, id ? 'Deshacer' : null, id ? () => deshacer(id) : null);
-
-  if (dos) { ['q-sys', 'q-dia', 'q-pul'].forEach((i) => { if ($(i)) $(i).value = ''; }); $('q-sys').focus(); }
-  else { $('q-val').value = ''; $('q-val').focus(); }
-  $('q-when').classList.add('hidden');
-  $('q-when').value = '';
-  if ($('q-when-txt')) $('q-when-txt').textContent = 'ahora';
-
-  await cargarUltima(tipo);
+  guardarClave(CLAVE_TIPO, tipo.id);
   await cargarHistorial();
+  await pintarHero(tipo);
+}
+
+/* ---------------- carga rápida ---------------- */
+
+function fechaLarga(fecha) {
+  return new Date(fecha).toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+
+function abrirAgregar() {
+  prepararHoja();
+  say($('form-msg'), '');
+  $('obs').value = '';
+  const sub = $('ag-sub');
+  if (sub) sub.textContent = fechaLarga(new Date());
+  $('sheet-agregar').classList.remove('hidden');
+  const primero = $('f-v1');
+  if (primero) setTimeout(() => primero.focus(), 120);
+}
+
+function cerrarAgregar() {
+  $('sheet-agregar').classList.add('hidden');
+}
+
+async function usarUltima() {
+  const tipo = tipoPorId(state.formTipo);
+  if (!tipo) return;
+  const { data, error } = await backend
+    .from('mediciones')
+    .select('valor, valor2, pulso')
+    .eq('tipo_id', tipo.id)
+    .order('fecha_hora', { ascending: false })
+    .limit(1);
+  if (error || !data || !data.length) return say($('form-msg'), 'Todavía no hay mediciones de este tipo.', 'err');
+  const u = data[0];
+  if ($('f-v1')) $('f-v1').value = u.valor;
+  if (tipo.requiere_dos_valores && $('f-v2')) $('f-v2').value = u.valor2;
+  if ($('f-pulso') && u.pulso) $('f-pulso').value = u.pulso;
+  if ($('f-v1')) $('f-v1').focus();
+  say($('form-msg'), '');
+}
+
+/* --------- última medición del tipo (cabecera de Hoy) --------- */
+
+function iconoEstado(nivel, texto) {
+  if (nivel === 'ok') return ico('check', 11, 2.4);
+  if (texto === 'Baja') return ico('trending-down', 11, 2.4);
+  if (nivel === 'alert') return ico('triangle-alert', 11, 2.4);
+  return ico('trending-up', 11, 2.4);
+}
+
+function badgeEstado(nivel, texto) {
+  return '<span class="badge ' + nivel + '">' + iconoEstado(nivel, texto) + esc(texto) + '</span>';
+}
+
+/* Barra de referencia: ubica la sistólica entre 90 y 160, con 120 y 140 marcados. */
+function gaugeSVG(valor) {
+  const min = 90;
+  const max = 160;
+  const W = 354;
+  const x = (v) => Math.min(Math.max((v - min) / (max - min), 0), 1) * W;
+  let s = '<svg viewBox="0 0 354 36" role="img" aria-label="' + esc(String(valor)) + ' de sistólica, con los límites de 120 y 140 marcados">';
+  s += '<line x1="0" y1="22" x2="' + W + '" y2="22" stroke="var(--rule-strong)" stroke-width="1" />';
+  for (let v = min; v <= max; v += 10) {
+    const alto = v === 120 || v === 140 ? 14 : 8;
+    s += '<line x1="' + x(v).toFixed(1) + '" y1="' + (30 - alto) + '" x2="' + x(v).toFixed(1) + '" y2="26" stroke="var(--rule-strong)" stroke-width="1" />';
+  }
+  s += '<g font-size="10" fill="var(--ink-2)" font-family="Archivo, sans-serif" text-anchor="middle">';
+  s += '<text x="' + x(120).toFixed(1) + '" y="9">120</text>';
+  s += '<text x="' + x(140).toFixed(1) + '" y="9">140</text></g>';
+  const px = x(valor).toFixed(1);
+  s += '<circle cx="' + px + '" cy="22" r="9" fill="none" stroke="var(--accent)" stroke-opacity="0.28" stroke-width="1" />';
+  s += '<circle cx="' + px + '" cy="22" r="5" fill="var(--accent)" />';
+  return s + '</svg>';
+}
+
+async function pintarHero(tipo) {
+  if (!tipo) return;
+  const kicker = $('hero-kicker');
+  if (kicker) kicker.innerHTML = ico(iconoTipo(tipo.id), 13) + 'Última medición · ' + esc(nombreCorto(tipo).toLowerCase());
+  const numEl = $('hero-num');
+  const badgeEl = $('hero-badge');
+  const metaEl = $('hero-meta');
+  const gaugeEl = $('hero-gauge');
+  if (!numEl || !badgeEl || !metaEl || !gaugeEl) return;
+
+  const { data } = await backend
+    .from('mediciones')
+    .select('id, valor, valor2, pulso, unidad, fecha_hora')
+    .eq('tipo_id', tipo.id)
+    .order('fecha_hora', { ascending: false })
+    .limit(1);
+  const m = data && data[0];
+
+  numEl.classList.toggle('vacio', !m);
+  if (!m) {
+    numEl.textContent = '';
+    badgeEl.hidden = true;
+    metaEl.innerHTML = ico('clock', 12) + 'Todavía no cargaste mediciones de este tipo.';
+    gaugeEl.innerHTML = '';
+  } else {
+    const e = estadoDe(tipo.id, m.valor, m.valor2);
+    const v = textoValor(m, tipo);
+    numEl.innerHTML = esc(v.principal) + ' <span class="u">' + esc(v.unidad) + '</span>';
+    if (e.texto) {
+      badgeEl.className = 'badge ' + e.nivel;
+      badgeEl.innerHTML = iconoEstado(e.nivel, e.texto) + esc(e.texto);
+      badgeEl.hidden = false;
+    } else {
+      badgeEl.hidden = true;
+    }
+    const cuando = nombreDia(m.fecha_hora) + ', ' + fmtHora(m.fecha_hora) + (m.pulso ? ' · pulso ' + m.pulso : '');
+    metaEl.innerHTML = ico('clock', 12) + esc(cuando);
+    gaugeEl.innerHTML = tipo.id === 'presion' ? gaugeSVG(Number(m.valor)) : '';
+  }
+
+  const desde = new Date();
+  desde.setHours(0, 0, 0, 0);
+  const { data: hoy } = await backend
+    .from('mediciones')
+    .select('id')
+    .eq('tipo_id', tipo.id)
+    .gte('fecha_hora', desde.toISOString())
+    .lte('fecha_hora', new Date().toISOString());
+  const n = (hoy || []).length;
+  const cuenta = $('hoy-count');
+  if (cuenta) cuenta.textContent = n === 0 ? 'Sin mediciones hoy' : n === 1 ? '1 medición hoy' : n + ' mediciones hoy';
 }
 
 async function deshacer(id) {
   const { error } = await backend.from('mediciones').delete().eq('id', id);
   if (error) return showToast('No se pudo deshacer');
   showToast('Medición eliminada');
-  const tipo = tipoPorId(state.quick.key);
-  if (tipo) await cargarUltima(tipo);
   await cargarHistorial();
+  await pintarHero(tipoHistorial());
 }
 
 /* ---------------- historial ---------------- */
 
 const RANGOS = {
-  semana: { dias: 7 },
-  mes: { meses: 1 },
-  seisMeses: { meses: 6 },
+  semana: { dias: 7, texto: '7 días' },
+  mes: { meses: 1, texto: '1 mes' },
+  seisMeses: { meses: 6, texto: '6 meses' },
 };
 
 function leerClave(k) {
@@ -435,7 +508,8 @@ function etiquetaRango(inicio, fin) {
 
 function actualizarControlesRango() {
   const { inicio, fin } = ventana();
-  $('rango-label').textContent = etiquetaRango(inicio, fin);
+  const txt = $('rango-txt');
+  if (txt) txt.textContent = etiquetaRango(inicio, fin);
   $$('.range-btn').forEach((b) => b.classList.toggle('active', b.dataset.rango === state.hist.rango));
   $('btn-next').disabled = state.hist.offset === 0;
 }
@@ -466,21 +540,83 @@ async function cargarHistorial() {
   renderHistorial(tipo);
 }
 
+function nombreDia(iso) {
+  const d = new Date(iso);
+  const hoy = new Date();
+  const ayer = new Date();
+  ayer.setDate(ayer.getDate() - 1);
+  const mismo = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (mismo(d, hoy)) return 'Hoy';
+  if (mismo(d, ayer)) return 'Ayer';
+  return d.getDate() + ' de ' + MESES_LARGOS[d.getMonth()];
+}
+
+function pintarResumen(rows, tipo) {
+  const el = $('resumen-txt');
+  if (!el) return;
+  if (!rows.length || !tipo) {
+    el.textContent = 'Sin datos en este rango.';
+    return;
+  }
+  const periodo = esc((RANGOS[state.hist.rango] || RANGOS.semana).texto);
+  const fuera = rows.filter((r) => {
+    const e = estadoDe(tipo.id, r.valor, r.valor2);
+    return e.nivel === 'warn' || e.nivel === 'alert';
+  }).length;
+  const prom = (valores) => {
+    const nums = valores.map(Number).filter((n) => Number.isFinite(n));
+    if (!nums.length) return null;
+    return Math.round(nums.reduce((a, b) => a + b, 0) / nums.length);
+  };
+  if (tipo.requiere_dos_valores) {
+    const s = prom(rows.map((r) => r.valor));
+    const d = prom(rows.map((r) => r.valor2));
+    el.innerHTML = 'Promedio ' + periodo + ' <b>' + (s == null ? '—' : s + '/' + d) + '</b> · <b>' + fuera + '</b> fuera de rango';
+  } else {
+    const p = prom(rows.map((r) => r.valor));
+    el.innerHTML = 'Promedio ' + periodo + ' <b>' + (p == null ? '—' : p + ' ' + esc(tipo.unidad)) + '</b> · <b>' + fuera + '</b> fuera de rango';
+  }
+}
+
 function renderHistorial(tipo) {
   const rows = state.hist.rows;
   const enLista = state.hist.vista === 'lista';
   $('lista-view').classList.toggle('hidden', !enLista);
   $('grafico-view').classList.toggle('hidden', enLista);
+  $$('.view-btn').forEach((b) => {
+    const on = b.dataset.view === state.hist.vista;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  pintarResumen(rows, tipo);
+  const refs = $('nota-refs');
+  if (refs) refs.classList.toggle('hidden', !enLista);
 
   if (enLista) {
     const host = $('mediciones-list');
     host.innerHTML = '';
     const vacio = rows.length === 0;
     $('empty-state').classList.toggle('hidden', !vacio);
-    $('empty-text').textContent = vacio
-      ? `No hay mediciones de ${nombreTipo(tipo).toLowerCase()} en el rango ${etiquetaRango(ventana().inicio, ventana().fin)}. Probá con otro rango o volvé con la flecha de la izquierda.`
-      : '';
-    for (const m of rows) host.appendChild(itemMedicion(m, tipo));
+    if (vacio) {
+      $('empty-text').textContent = 'No hay mediciones de ' + nombreTipo(tipo).toLowerCase() + ' en ' + etiquetaRango(ventana().inicio, ventana().fin) + '. Probá con otro rango o cargá la primera.';
+    }
+    const cuenta = new Map();
+    for (const m of rows) {
+      const d = nombreDia(m.fecha_hora);
+      cuenta.set(d, (cuenta.get(d) || 0) + 1);
+    }
+    let dia = null;
+    for (const m of rows) {
+      const d = nombreDia(m.fecha_hora);
+      if (d !== dia) {
+        dia = d;
+        const cabecera = document.createElement('div');
+        cabecera.className = 'day';
+        cabecera.innerHTML = '<span class="d">' + esc(d) + '</span><span class="n">' + cuenta.get(d) + '</span>';
+        host.appendChild(cabecera);
+      }
+      host.appendChild(itemMedicion(m, tipo));
+    }
   } else {
     renderChart(rows, tipo);
   }
@@ -489,28 +625,22 @@ function renderHistorial(tipo) {
 function itemMedicion(m, tipo) {
   const e = estadoDe(tipo.id, m.valor, m.valor2);
   const v = textoValor(m, tipo);
-  const div = document.createElement('div');
-  div.className = 'med-item ' + (e.nivel === 'none' ? '' : e.nivel);
-  div.innerHTML =
-    '<div class="med-main">' +
-      `<div class="med-value">${esc(v.principal)}<span class="unit">${esc(v.unidad)}${esc(v.extra)}</span></div>` +
-      `<div class="med-when">${esc(fmtDia(m.fecha_hora))} · ${esc(fmtHora(m.fecha_hora))}</div>` +
-      (m.observacion ? `<div class="med-obs">${esc(m.observacion)}</div>` : '') +
-    '</div>' +
-    '<div class="med-side">' +
-      (e.texto ? `<span class="badge ${e.nivel}">${esc(e.texto)}</span>` : '') +
-      '<div class="med-actions">' +
-        '<button type="button" data-accion="editar" title="Editar" aria-label="Editar">' +
-          '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4z"></path></svg>' +
-        '</button>' +
-        '<button type="button" data-accion="borrar" title="Eliminar" aria-label="Eliminar">' +
-          '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M8 6V4h8v2M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path></svg>' +
-        '</button>' +
-      '</div>' +
-    '</div>';
-  div.querySelector('[data-accion="editar"]').addEventListener('click', () => abrirEdicion(m, tipo));
-  div.querySelector('[data-accion="borrar"]').addEventListener('click', () => pedirBorrar(m, tipo));
-  return div;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'item';
+  btn.innerHTML =
+    '<span class="ico">' + ico(iconoTipo(tipo.id), 17) + '</span>' +
+    '<span class="body">' +
+      '<span class="val">' + esc(v.principal) + ' <span class="u">' + esc(v.unidad) + '</span></span>' +
+      '<span class="sub">' + esc(fmtHora(m.fecha_hora)) + esc(v.extra) + '</span>' +
+      (m.observacion ? '<span class="note">' + esc(m.observacion) + '</span>' : '') +
+    '</span>' +
+    '<span class="end">' +
+      (e.texto ? badgeEstado(e.nivel, e.texto) : '') +
+      '<span class="chev">' + ico('chevron-right', 13, 1.9) + '</span>' +
+    '</span>';
+  btn.addEventListener('click', () => abrirEdicion(m, tipo));
+  return btn;
 }
 
 /* ---------------- gráfico ---------------- */
@@ -531,19 +661,30 @@ function renderChart(rows, tipo) {
   const pts = rows.slice().sort((a, b) => new Date(a.fecha_hora) - new Date(b.fecha_hora));
   const series = [];
   if (tipo.requiere_dos_valores) {
-    series.push({ label: 'Sistólica', color: 'var(--alert)', get: (m) => Number(m.valor) });
-    series.push({ label: 'Diastólica', color: 'var(--primary)', get: (m) => Number(m.valor2) });
+    series.push({ label: 'Sistólica', color: 'var(--accent)', get: (m) => Number(m.valor) });
+    series.push({ label: 'Diastólica', color: 'var(--ink-3)', get: (m) => Number(m.valor2) });
   } else {
-    series.push({ label: nombreTipo(tipo), color: 'var(--primary)', get: (m) => Number(m.valor) });
+    series.push({ label: nombreTipo(tipo), color: 'var(--accent)', get: (m) => Number(m.valor) });
   }
 
   const W = 640, H = 250;
   const P = { l: 44, r: 14, t: 16, b: 34 };
   const todos = series.flatMap((s) => pts.map(s.get)).filter((v) => Number.isFinite(v));
-  let min = Math.min(...todos), max = Math.max(...todos);
-  if (min === max) { min -= 5; max += 5; }
-  const aire = (max - min) * 0.18;
-  min -= aire; max += aire;
+  /* La presión se lee siempre en la misma escala clínica: así dos semanas se
+     comparan de un vistazo. Glucosa y peso escalan a sus propios valores. */
+  const escalaFija = tipo.id === 'presion';
+  let min, max;
+  if (escalaFija) {
+    min = 50;
+    max = 160;
+  } else {
+    min = Math.min(...todos);
+    max = Math.max(...todos);
+    if (min === max) { min -= 5; max += 5; }
+    const aire = (max - min) * 0.18;
+    min -= aire;
+    max += aire;
+  }
 
   const t0 = new Date(pts[0].fecha_hora).getTime();
   const t1 = new Date(pts[pts.length - 1].fecha_hora).getTime();
@@ -552,21 +693,29 @@ function renderChart(rows, tipo) {
   const x = (t) => P.l + (t1 === t0 ? ancho / 2 : ((t - t0) / (t1 - t0)) * ancho);
   const y = (v) => P.t + (1 - (v - min) / (max - min)) * alto;
 
-  const marcasY = 4;
+  const valoresEje = escalaFija
+    ? [60, 80, 100, 120, 140, 160]
+    : Array.from({ length: 5 }, (_, i) => min + ((max - min) * i) / 4);
   let grid = '';
-  for (let i = 0; i <= marcasY; i++) {
-    const valor = min + ((max - min) * i) / marcasY;
+  for (const valor of valoresEje) {
     const yy = y(valor);
-    grid += `<line x1="${P.l}" y1="${yy.toFixed(1)}" x2="${W - P.r}" y2="${yy.toFixed(1)}" style="stroke: var(--border)" stroke-width="1" />`;
-    grid += `<text x="${P.l - 8}" y="${(yy + 3.5).toFixed(1)}" text-anchor="end" style="fill: var(--text-faint); font-size: 10px">${Math.round(valor)}</text>`;
+    const limite = escalaFija && (valor === 120 || valor === 140);
+    grid += `<line x1="${P.l}" y1="${yy.toFixed(1)}" x2="${W - P.r}" y2="${yy.toFixed(1)}" stroke-dasharray="${limite ? '3 3' : ''}" style="stroke: var(--${limite ? 'ink-3' : 'rule'})" stroke-width="1" />`;
+    grid += `<text x="${P.l - 8}" y="${(yy + 3.5).toFixed(1)}" text-anchor="end" style="fill: var(--${limite ? 'ink-2' : 'ink-3'}); font-size: 10px">${Math.round(valor)}</text>`;
   }
 
   const conAnio = new Date(pts[pts.length - 1].fecha_hora).getFullYear() !== new Date(pts[0].fecha_hora).getFullYear();
-  const marcas = pts.length === 1 ? [0] : [0, Math.floor((pts.length - 1) / 2), pts.length - 1];
+  let marcas;
+  if (pts.length <= 8) marcas = pts.map((_, i) => i);
+  else marcas = [0, 1, 2, 3, 4, 5].map((k) => Math.round((k * (pts.length - 1)) / 5));
   let ejeX = '';
+  let ultimaMarca = '';
   for (const i of marcas) {
+    const txt = fmtEje(pts[i].fecha_hora, conAnio);
+    if (txt === ultimaMarca) continue;
+    ultimaMarca = txt;
     const px = x(new Date(pts[i].fecha_hora).getTime());
-    ejeX += `<text x="${px.toFixed(1)}" y="${H - 12}" text-anchor="middle" style="fill: var(--text-faint); font-size: 10px">${esc(fmtEje(pts[i].fecha_hora, conAnio))}</text>`;
+    ejeX += `<text x="${px.toFixed(1)}" y="${H - 12}" text-anchor="middle" style="fill: var(--ink-3); font-size: 10px">${esc(txt)}</text>`;
   }
 
   let lineas = '';
@@ -579,11 +728,7 @@ function renderChart(rows, tipo) {
     const d = coords.map((p, k) => `${k === 0 ? 'M' : 'L'}${p.cx.toFixed(1)},${p.cy.toFixed(1)}`).join(' ');
     lineas += `<path d="${d}" fill="none" style="stroke: ${s.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />`;
     for (const p of coords) {
-      const e = estadoDe(tipo.id, p.m.valor, p.m.valor2);
-      const color = series.length > 1
-        ? s.color
-        : e.nivel === 'alert' ? 'var(--alert)' : e.nivel === 'warn' ? 'var(--warn)' : e.nivel === 'ok' ? 'var(--ok)' : s.color;
-      puntos += `<circle cx="${p.cx.toFixed(1)}" cy="${p.cy.toFixed(1)}" r="4" style="fill: ${color}; stroke: var(--surface)" stroke-width="2" />`;
+      puntos += `<circle cx="${p.cx.toFixed(1)}" cy="${p.cy.toFixed(1)}" r="3.6" style="fill: ${s.color}; stroke: var(--paper)" stroke-width="1.5" />`;
     }
   }
 
@@ -591,10 +736,19 @@ function renderChart(rows, tipo) {
     ? '<div class="chart-legend">' + series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('') + '</div>'
     : '';
 
+  const banda = escalaFija
+    ? `<rect x="${P.l}" y="${y(160).toFixed(1)}" width="${ancho}" height="${(y(140) - y(160)).toFixed(1)}" style="fill: var(--alert-bg)" opacity="0.7" />`
+    : '';
+  const nota = escalaFija
+    ? 'Las líneas punteadas marcan 120 y 140: el límite de presión elevada y el de alta.'
+    : 'Cada punto es una medición. La escala se ajusta a tus valores.';
+  const notaEl = $('chart-nota');
+  if (notaEl) notaEl.textContent = nota;
+
   host.innerHTML = leyenda +
     `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico de ${esc(nombreTipo(tipo))}">` +
-      grid +
-      `<line id="guia" x1="0" y1="${P.t}" x2="0" y2="${H - P.b}" style="stroke: var(--text-faint)" stroke-width="1" stroke-dasharray="4 4" opacity="0" />` +
+      banda + grid +
+      `<line id="guia" x1="0" y1="${P.t}" x2="0" y2="${H - P.b}" style="stroke: var(--ink-3)" stroke-width="1" stroke-dasharray="4 4" opacity="0" />` +
       lineas + puntos + ejeX +
       `<rect id="zona" x="${P.l}" y="${P.t}" width="${ancho}" height="${alto}" fill="transparent" style="cursor: crosshair" />` +
     '</svg>';
@@ -651,6 +805,8 @@ function abrirEdicion(m, tipo) {
   renderValores($('edit-valores'), tipo, m, 'e');
   $('edit-fecha').value = toLocalInput(m.fecha_hora);
   $('edit-obs').value = m.observacion || '';
+  const sub = $('ed-sub');
+  if (sub) sub.textContent = textoValor(m, tipo).principal + ' del ' + fmtDia(m.fecha_hora);
   say($('edit-msg'), '');
   $('modal-edit').classList.remove('hidden');
 }
@@ -680,6 +836,7 @@ async function guardarEdicion() {
   state.editando = null;
   showToast('Cambios guardados');
   await cargarHistorial();
+  await pintarHero(tipo);
 }
 
 function pedirBorrar(m, tipo) {
@@ -697,6 +854,7 @@ async function borrarConfirmado() {
   if (error) return showToast('No se pudo eliminar');
   showToast('Medición eliminada');
   await cargarHistorial();
+  await pintarHero(tipoHistorial());
 }
 
 /* ---------------- tema ---------------- */
@@ -786,6 +944,12 @@ function pintarPush() {
   const par = textos[push.estado] || textos.revisando;
   estado.textContent = par[0];
   estado.className = 'small muted ' + par[1];
+  const fila = $('aj-push-estado');
+  if (fila) {
+    fila.textContent = push.estado === 'activado' ? 'Activadas en este dispositivo'
+      : push.estado === 'desactivado' ? 'Desactivadas'
+      : push.estado === 'revisando' ? 'Revisando...' : 'Requieren atención';
+  }
   toggle.checked = push.estado === 'activado';
   toggle.disabled = push.estado === 'no-soportado' || push.estado === 'bloqueado';
   pintarBotonPrueba();
@@ -1020,12 +1184,33 @@ function pedirVerificacion(email, msg) {
   };
 }
 
+function mostrarSubAjustes(id) {
+  ['aj-lista', 'aj-notificaciones', 'aj-conectar', 'aj-cuenta', 'aj-acerca'].forEach((k) => {
+    const el = $(k);
+    if (el) el.classList.toggle('hidden', id ? k !== id : k !== 'aj-lista');
+  });
+  window.scrollTo(0, 0);
+}
+
+function pintarTema() {
+  const el = $('tema-txt');
+  if (!el) return;
+  const t = document.documentElement.getAttribute('data-theme');
+  el.textContent = t === 'dark' ? 'Oscuro' : t === 'light' ? 'Claro' : 'Según el sistema';
+}
+
 function cambiarTab(tab) {
-  $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  $('pane-registro').classList.toggle('active', tab === 'registro');
-  $('pane-historial').classList.toggle('active', tab === 'historial');
+  $$('.tab').forEach((b) => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+  $('pane-hoy').classList.toggle('active', tab === 'hoy');
   $('pane-ajustes').classList.toggle('active', tab === 'ajustes');
-  if (tab === 'historial') cargarHistorial();
+  mostrarSubAjustes(null);
+  window.scrollTo(0, 0);
+  if (tab === 'hoy') cargarHistorial();
   if (tab === 'ajustes') {
     say($('sesion-msg'), '');
     say($('url-msg'), '');
@@ -1037,7 +1222,10 @@ function conectarEventos() {
   // login
   $$('.auth-tab').forEach((b) => b.addEventListener('click', () => {
     state.authMode = b.dataset.authTab;
-    $$('.auth-tab').forEach((x) => x.classList.toggle('active', x === b));
+    $$('.auth-tab').forEach((x) => {
+      x.classList.toggle('active', x === b);
+      x.setAttribute('aria-selected', String(x === b));
+    });
     $('auth-submit').textContent = state.authMode === 'crear' ? 'Crear cuenta' : 'Entrar';
     $('auth-password').autocomplete = state.authMode === 'crear' ? 'new-password' : 'current-password';
     say($('auth-msg'), '');
@@ -1131,32 +1319,15 @@ function conectarEventos() {
   });
 
   $('logout-btn').addEventListener('click', async () => {
-    $('user-menu').classList.add('hidden');
     await backend.auth.signOut();
     state.hist.rows = [];
     mostrarAuth();
   });
 
-  $('menu-btn').addEventListener('click', (e) => {
-    e.stopPropagation();
-    $('user-menu').classList.toggle('hidden');
-  });
-  document.addEventListener('click', (e) => {
-    if (!$('user-menu').contains(e.target) && e.target !== $('menu-btn')) $('user-menu').classList.add('hidden');
-  });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      $$('.modal').forEach((m) => m.classList.add('hidden'));
-      $('user-menu').classList.add('hidden');
-    }
+    if (e.key === 'Escape') $$('.sheet-bg').forEach((m) => m.classList.add('hidden'));
   });
 
-  $('about-btn').addEventListener('click', () => {
-    $('user-menu').classList.add('hidden');
-    $('modal-about').classList.remove('hidden');
-  });
-
-  $('theme-btn').addEventListener('click', alternarTema);
 
   // ajustes: notificaciones
   $('push-toggle').addEventListener('change', (e) => {
@@ -1171,24 +1342,53 @@ function conectarEventos() {
   $$('.tab').forEach((b) => b.addEventListener('click', () => cambiarTab(b.dataset.tab)));
   $$('[data-goto]').forEach((b) => b.addEventListener('click', () => cambiarTab(b.dataset.goto)));
 
-  // formulario
-  $('tipo-select').addEventListener('change', () => {
-    const tipo = tipoPorId($('tipo-select').value);
-    renderValores($('valores'), tipo, {}, 'f');
-    guardarClave(CLAVE_TIPO, $('tipo-select').value);
-  });
+  // formulario de la hoja
   $('form-medicion').addEventListener('submit', guardarMedicion);
 
-  // carga rápida
-  $$('.quick-btn').forEach((b) => b.addEventListener('click', () => abrirQuick(b.dataset.quick)));
+  // agregar: la hoja es el único formulario
+  $('btn-agregar').addEventListener('click', abrirAgregar);
+  $('empty-add').addEventListener('click', abrirAgregar);
+  $('ag-cerrar').addEventListener('click', cerrarAgregar);
+  $('ag-cancelar').addEventListener('click', cerrarAgregar);
+  $('btn-ultima').addEventListener('click', usarUltima);
+  $('sheet-agregar').addEventListener('click', (e) => { if (e.target === $('sheet-agregar')) cerrarAgregar(); });
+
+  // ajustes: sub-pantallas
+  $$('[data-aj]').forEach((b) => b.addEventListener('click', () => mostrarSubAjustes('aj-' + b.dataset.aj)));
+  $$('[data-aj-back]').forEach((b) => b.addEventListener('click', () => mostrarSubAjustes(null)));
+  $('tema-row').addEventListener('click', () => { alternarTema(); pintarTema(); });
+
+  // mostrar la contraseña mientras se escribe
+  ['pw-toggle', 'pw-toggle-1', 'pw-toggle-2'].forEach((id) => {
+    const b = $(id);
+    if (!b) return;
+    b.addEventListener('click', () => {
+      const input = b.parentElement.querySelector('input');
+      if (!input) return;
+      const ver = input.type === 'password';
+      input.type = ver ? 'text' : 'password';
+      b.textContent = ver ? 'Ocultar' : 'Mostrar';
+      b.setAttribute('aria-label', ver ? 'Ocultar la contraseña' : 'Mostrar la contraseña');
+    });
+  });
+
+  // eliminar desde la hoja de edición
+  $('edit-borrar').addEventListener('click', () => {
+    const { m, tipo } = state.editando || {};
+    if (!m || !tipo) return;
+    $('modal-edit').classList.add('hidden');
+    pedirBorrar(m, tipo);
+  });
 
   // historial
   $('filtro-tipo').addEventListener('change', () => {
     state.hist.tipoId = $('filtro-tipo').value;
+    pintarIconoFiltro(tipoPorId(state.hist.tipoId));
     state.hist.offset = 0;
     guardarClave(CLAVE_TIPO, state.hist.tipoId);
     actualizarControlesRango();
     cargarHistorial();
+    pintarHero(tipoPorId(state.hist.tipoId));
   });
   $$('.range-btn').forEach((b) => b.addEventListener('click', () => {
     if (state.hist.rango === b.dataset.rango) return;
@@ -1218,7 +1418,7 @@ function conectarEventos() {
 
   // modales
   $$('[data-close]').forEach((b) => b.addEventListener('click', () => $(b.dataset.close).classList.add('hidden')));
-  $$('.modal').forEach((m) => m.addEventListener('click', (e) => { if (e.target === m) m.classList.add('hidden'); }));
+  $$('.sheet-bg').forEach((m) => m.addEventListener('click', (e) => { if (e.target === m) m.classList.add('hidden'); }));
   $('edit-save').addEventListener('click', guardarEdicion);
   $('confirm-delete').addEventListener('click', borrarConfirmado);
 }
@@ -1232,6 +1432,9 @@ async function iniciar() {
   state.hist.rango = RANGOS[leerClave(CLAVE_RANGO)] ? leerClave(CLAVE_RANGO) : 'semana';
   state.hist.vista = leerClave(CLAVE_VISTA) === 'grafico' ? 'grafico' : 'lista';
   state.hist.tipoId = leerClave(CLAVE_TIPO) || null;
+  const hoyFecha = $('hoy-fecha');
+  if (hoyFecha) hoyFecha.textContent = fechaLarga(new Date());
+  pintarTema();
   $$('.range-btn').forEach((b) => b.classList.toggle('active', b.dataset.rango === state.hist.rango));
   $$('.view-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === state.hist.vista));
 
