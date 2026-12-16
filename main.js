@@ -8,7 +8,7 @@ import { ico } from './iconos.js';
    Presión arterial, glucosa y peso, por usuario (RLS en Postgres).
    ============================================================ */
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 
 const backendUrl = process.env.AMPLIFY_BACKEND_URL || '';
 const publishableKey = process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY || '';
@@ -686,8 +686,11 @@ function renderChart(rows, tipo) {
     max += aire;
   }
 
-  const t0 = new Date(pts[0].fecha_hora).getTime();
-  const t1 = new Date(pts[pts.length - 1].fecha_hora).getTime();
+  /* El eje X cubre el rango elegido completo (7 días, 1 mes o 6 meses),
+     aunque no haya mediciones en todo el rango. */
+  const { inicio: rangoInicio, fin: rangoFin } = ventana();
+  const t0 = rangoInicio.getTime();
+  const t1 = rangoFin.getTime();
   const ancho = W - P.l - P.r;
   const alto = H - P.t - P.b;
   const x = (t) => P.l + (t1 === t0 ? ancho / 2 : ((t - t0) / (t1 - t0)) * ancho);
@@ -704,17 +707,26 @@ function renderChart(rows, tipo) {
     grid += `<text x="${P.l - 8}" y="${(yy + 3.5).toFixed(1)}" text-anchor="end" style="fill: var(--${limite ? 'ink-2' : 'ink-3'}); font-size: 10px">${Math.round(valor)}</text>`;
   }
 
-  const conAnio = new Date(pts[pts.length - 1].fecha_hora).getFullYear() !== new Date(pts[0].fecha_hora).getFullYear();
-  let marcas;
-  if (pts.length <= 8) marcas = pts.map((_, i) => i);
-  else marcas = [0, 1, 2, 3, 4, 5].map((k) => Math.round((k * (pts.length - 1)) / 5));
+  /* Marcas del eje X repartidas por el rango, no por las mediciones: así se ve
+     el hueco de los días sin datos. */
+  const conAnio = new Date(t1).getFullYear() !== new Date(t0).getFullYear();
+  const diasRango = (t1 - t0) / 86400000;
+  const pasoDias = diasRango <= 10 ? 1 : diasRango <= 45 ? 7 : 30;
+  const marcas = [];
+  const cursor = new Date(t0);
+  cursor.setHours(0, 0, 0, 0);
+  while (cursor.getTime() < t0) cursor.setDate(cursor.getDate() + 1);
+  while (cursor.getTime() <= t1) {
+    marcas.push(cursor.getTime());
+    cursor.setDate(cursor.getDate() + pasoDias);
+  }
   let ejeX = '';
   let ultimaMarca = '';
-  for (const i of marcas) {
-    const txt = fmtEje(pts[i].fecha_hora, conAnio);
+  for (const t of marcas) {
+    const txt = fmtEje(new Date(t), conAnio);
     if (txt === ultimaMarca) continue;
     ultimaMarca = txt;
-    const px = x(new Date(pts[i].fecha_hora).getTime());
+    const px = Math.min(Math.max(x(t), P.l + 14), W - P.r - 14);
     ejeX += `<text x="${px.toFixed(1)}" y="${H - 12}" text-anchor="middle" style="fill: var(--ink-3); font-size: 10px">${esc(txt)}</text>`;
   }
 
@@ -759,6 +771,13 @@ function renderChart(rows, tipo) {
   const tip = $('chart-tip');
   const card = host.closest('.chart-card');
 
+  let dedoActivo = null;      // pointerId del dedo apoyado sobre el gráfico
+  let temporizadorTip = null; // ocultado diferido, después de levantar el dedo
+
+  const cancelarOcultado = () => {
+    if (temporizadorTip) { clearTimeout(temporizadorTip); temporizadorTip = null; }
+  };
+
   const mostrar = (evento) => {
     const caja = svg.getBoundingClientRect();
     const rel = ((evento.clientX - caja.left) / caja.width) * W;
@@ -792,10 +811,47 @@ function renderChart(rows, tipo) {
     tip.classList.add('hidden');
   };
 
-  zona.addEventListener('pointermove', mostrar);
-  zona.addEventListener('pointerdown', mostrar);
-  zona.addEventListener('pointerleave', ocultar);
-  zona.addEventListener('pointerup', () => setTimeout(ocultar, 2500));
+  /* El detalle se queda mientras el dedo está apoyado y unos segundos después
+     de levantarlo, como en la otra app: si desaparece al toque no se llega a leer. */
+  const soltar = (evento) => {
+    if (dedoActivo === null || evento.pointerId !== dedoActivo) return;
+    dedoActivo = null;
+    if (zona.hasPointerCapture && zona.hasPointerCapture(evento.pointerId)) {
+      zona.releasePointerCapture(evento.pointerId);
+    }
+    cancelarOcultado();
+    temporizadorTip = setTimeout(ocultar, 2500);
+  };
+
+  zona.addEventListener('pointerdown', (evento) => {
+    cancelarOcultado();
+    if (evento.pointerType !== 'mouse') {
+      dedoActivo = evento.pointerId;
+      /* Capturar el puntero deja que el arrastre siga llegando aunque el dedo
+         se salga de la zona del gráfico. */
+      if (zona.setPointerCapture) {
+        try { zona.setPointerCapture(evento.pointerId); } catch (e) { /* sin captura igual funciona */ }
+      }
+    }
+    mostrar(evento);
+  });
+
+  zona.addEventListener('pointermove', (evento) => {
+    if (dedoActivo !== null && evento.pointerId !== dedoActivo) return;
+    if (dedoActivo !== null) cancelarOcultado();
+    mostrar(evento);
+  });
+
+  zona.addEventListener('pointerup', soltar);
+  zona.addEventListener('pointercancel', soltar);
+
+  zona.addEventListener('pointerleave', (evento) => {
+    /* Con el dedo apoyado, o al levantarlo, el detalle se queda; con el mouse
+       se oculta apenas sale del gráfico. */
+    if (dedoActivo !== null || evento.pointerType !== 'mouse') return;
+    cancelarOcultado();
+    ocultar();
+  });
 }
 
 /* ---------------- editar / eliminar ---------------- */

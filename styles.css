@@ -450,7 +450,9 @@ select { appearance: none; font-size: 15px; font-weight: 500; padding-right: 32p
 
 .chart-card { position: relative; margin: 10px 0 0; }
 .chart { margin: 0; }
-.chart svg { display: block; width: 100%; height: auto; }
+/* El gráfico acepta el arrastre del dedo para seguir la medición; el scroll
+   vertical de la página sigue funcionando (pan-y). */
+.chart svg { display: block; width: 100%; height: auto; touch-action: pan-y; }
 .chart-tip {
   position: absolute;
   min-width: 120px;
@@ -465,6 +467,7 @@ select { appearance: none; font-size: 15px; font-weight: 500; padding-right: 32p
   z-index: 5;
 }
 .chart-tip .tip-when { opacity: 0.75; margin-bottom: 2px; }
+.chart-tip span { display: block; }
 
 .empty { text-align: center; padding: 34px 10px 20px; }
 .empty p { font-size: 13.5px; color: var(--ink-2); margin: 0 0 16px; line-height: 1.55; }
