@@ -16,9 +16,10 @@ No hay ninguna clave de servicio: el servidor consulta siempre con la credencial
 | `leer_mediciones` | Historial por rango de fechas y tipo, de la más nueva a la más vieja. | No |
 | `guardar_medicion` | Carga una medición. Sin `confirmado: true` no escribe: devuelve cómo quedaría. | Sí, con confirmación |
 | `resumen` | Promedios, cantidades, mínimo, máximo y última medición por tipo en los últimos N días. | No |
-| `estado_recordatorio` | Si el usuario tiene notificaciones push activas, en cuántos dispositivos y cuándo fue la última prueba. | No |
+| `estado_recordatorio` | Si el recordatorio está prendido, a qué hora se manda, en cuántos dispositivos y cuándo fue la última prueba o el último envío. | No |
+| `cambiar_recordatorio` | Prende o apaga el recordatorio y cambia la hora. Sin `confirmado: true` no escribe: devuelve cómo quedaría. | Sí, con confirmación |
 
-`guardar_medicion` funciona en dos pasos a propósito. La primera llamada (sin `confirmado`) devuelve la medición armada, con tipo, unidad, fecha y observación, para mostrársela a la persona. La segunda, con `confirmado: true`, es la única que inserta. La descripción de la herramienta le pide al modelo que no pase `confirmado: true` sin que el usuario lo haya confirmado en la conversación.
+`guardar_medicion` y `cambiar_recordatorio` funcionan en dos pasos a propósito. La primera llamada (sin `confirmado`) devuelve la medición armada, con tipo, unidad, fecha y observación, para mostrársela a la persona. La segunda, con `confirmado: true`, es la única que inserta. La descripción de la herramienta le pide al modelo que no pase `confirmado: true` sin que el usuario lo haya confirmado en la conversación.
 
 ## Cómo se autentica
 
@@ -83,7 +84,17 @@ MEDIDA_DIARIA_PASSWORD='...' \
 
 Imprime la sesión en stdout y el vencimiento en stderr (por defecto, siete días). **La sesión es un secreto**: no va en un chat, ni en un issue, ni en el repositorio. Vale más que el token, porque dura.
 
-La app todavía no muestra la sesión en pantalla. Cuando tenga el botón en Ajustes, lo que tiene que copiar es esa sesión (el valor que guarda en `localStorage` como `<clave>:session`), no el token de quince minutos.
+En la app ese mismo valor está a mano: **Ajustes → Conectar una IA → Copiar mi sesión**. Copia la sesión (el valor que guarda en `localStorage` como `<clave>:session`), no el token de quince minutos, y avisa que dura siete días. El script queda para cuando no hay una sesión abierta en el navegador o para probar desde una terminal.
+
+## El recordatorio diario
+
+El recordatorio es un aviso push diario («Acordate de cargar tu medición de hoy»). Se prende o se apaga y tiene una hora por usuario, guardada en la tabla `recordatorios` (una fila por persona, con las reglas por fila de siempre). Sin fila guardada está prendido a las 21:00, que es como venía funcionando.
+
+`estado_recordatorio` lo lee y `cambiar_recordatorio` lo cambia. Las dos trabajan con la credencial de la persona: el servidor no elige el dueño, la base lo pone.
+
+Cómo llega el aviso: la función de `push-server/` corre cada cuarto de hora y manda a quien ya llegó a su hora y no lo recibió ese día. La fecha del último envío queda en `ultimo_envio`, así una corrida cada cuarto de hora no manda catorce avisos. La hora se interpreta en la zona de la app (`America/Argentina/Cordoba`, UTC-3 sin horario de verano).
+
+Para que la hora por usuario sirva, la programación de EventBridge Scheduler tiene que pasar de una corrida diaria a cada cuarto de hora: `cron(0/15 * * * ? *)`. Con la programación vieja (`cron(0 21 * * ? *)`) el aviso sale una sola vez al día y solo les llega a los que eligieron una hora anterior a las 21:00. Está explicado en [`push-server/README.md`](../push-server/README.md).
 
 ## Modo stdio
 
@@ -203,11 +214,11 @@ curl -s -X POST '<FunctionUrl>' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
 
-Orden de despliegue: primero la app (`aws amplifygen3 deploy`), después la función. Cada despliegue de la app aplica las migraciones, y así la función encuentra las tablas que lee.
+Orden de despliegue: primero la app (`aws amplifygen3 deploy`), después la función. Cada despliegue de la app aplica las migraciones, y así la función encuentra las tablas que lee. Vale también para la tabla `recordatorios`: si la función se despliega antes de la migración, `estado_recordatorio` y `cambiar_recordatorio` fallan con "no existe la tabla". 
 
 ### Estado del despliegue
 
-Desplegado el 13/12/2026 en la cuenta del proyecto:
+Desplegado en la cuenta del proyecto:
 
 | Dato | Valor |
 | --- | --- |
@@ -216,7 +227,11 @@ Desplegado el 13/12/2026 en la cuenta del proyecto:
 | Función | `medida-diaria-mcp-production-ServidorMcp-2DuW5H1uxUVF` |
 | Function URL | `https://ycawokn6tyvoq6xbm523euvwbi0masge.lambda-url.us-east-2.on.aws/` |
 | Rol | solo `AWSLambdaBasicExecutionRole` (logs). Sin permisos sobre el backend. |
+| Tabla OAuth | `TablaOauth` (DynamoDB, pago por uso, TTL en `exp`) |
+| Clave de KMS | `ClaveOauth` (rotación anual) para cifrar la sesión que va con cada token |
 | Artefactos | bucket `medida-diaria-mcp-artifacts-987303330174`, prefijo `mcp-server` |
+
+El 13/12/2026 se desplegó el servidor con sesión; después se sumó el servidor OAuth al mismo stack. Verificado el 16/12/2026 contra la URL desplegada: `/.well-known/oauth-protected-resource` y `/.well-known/oauth-authorization-server` contestan `200`, un `POST` sin credencial contesta `401` con `resource_metadata` en el cuerpo y en el header, y `POST /token` con un código inventado contesta `invalid_grant` (o sea: la tabla de OAuth contesta).
 
 Verificado contra la URL desplegada: `GET /salud` contesta `200`, un `POST` sin `Authorization` contesta `401`, `initialize` y `tools/list` funcionan, y `leer_mediciones` y `resumen` devuelven los datos reales de la cuenta de prueba usando la sesión en el header.
 
@@ -273,9 +288,9 @@ Access y refresh se apuntan entre sí, y al renovar se tira el access anterior. 
 
 ### Los alcances
 
-Dos, y se pueden separar: `mediciones:read` y `mediciones:write`.
+Dos, y se pueden separar: `mediciones:read` y `mediciones:write`. El segundo cubre las dos herramientas que escriben: `guardar_medicion` y `cambiar_recordatorio`.
 
-La pantalla arranca en **Solo lectura** y solo ofrece "Lectura y escritura" si el cliente la pidió. Con un token de solo lectura, `guardar_medicion` no existe para ese cliente: no aparece en `tools/list` y llamarla contesta "herramienta no encontrada". Escribir sigue necesitando `confirmado: true`, igual que con la sesión.
+La pantalla arranca en **Solo lectura** y solo ofrece "Lectura y escritura" si el cliente la pidió. Con un token de solo lectura, las dos herramientas que escriben no existen para ese cliente: no aparecen en `tools/list` y llamarlas contesta "herramienta no encontrada". Escribir sigue necesitando `confirmado: true`, igual que con la sesión.
 
 ### Cuánto cuesta validar cada pedido
 
@@ -376,16 +391,17 @@ Un conector remoto de Claude Desktop, en cambio, espera OAuth: se agrega como co
 npm test
 ```
 
-86 pruebas con datos simulados, sin red y sin tocar la cuenta de nadie:
+103 pruebas con datos simulados, sin red y sin tocar la cuenta de nadie:
 
 - `test/fechas.test.mjs`: una fecha sin hora se interpreta en la zona del usuario (Buenos Aires), no en UTC; un ISO completo no se corre; el fin de un rango por fecha incluye el día entero.
 - `test/sesion.test.mjs`: qué formas de sesión se aceptan (JSON, cookie pelada, `nombre=valor`, token), cuáles se rechazan, y que el cliente quede armado en modo token con la sesión sembrada en el almacén que el propio cliente va a leer.
 - `test/mediciones.test.mjs`: filtros, orden y límite de la lectura; la vista previa no escribe; la confirmación inserta exactamente la fila que arma la app (unidad, `valor2` y pulso según el tipo); rechazos (tipo inexistente, presión sin diastólica, pulso en un tipo que no lo registra, valores en cero); advertencia cuando la sistólica queda más baja que la diastólica; promedios del resumen; estado del recordatorio; sesión vencida; consulta que llega como anónima.
-- `test/servidor.test.mjs`: un cliente MCP real se conecta al servidor por un transporte en memoria, lista las herramientas y las llama, y comprueba que `guardar_medicion` no escribe sin confirmación.
+- `test/recordatorio.test.mjs`: qué horas se aceptan y cuáles no; el estado por defecto sin fila guardada; que sin confirmación no se escribe nada; que con confirmación se crea la fila o se actualiza la del dueño que devolvió la base; y que una hora inválida no se guarda ni con confirmación.
+- `test/servidor.test.mjs`: un cliente MCP real se conecta al servidor por un transporte en memoria, lista las herramientas y las llama, y comprueba que `guardar_medicion` y `cambiar_recordatorio` no escriben sin confirmación.
 - `test/stdio.test.mjs`: lanza `src/index.mjs` como proceso hijo, igual que Claude Desktop, y pide la lista de herramientas; sin variables de entorno avisa qué falta, y con una sesión que no sirve avisa al arrancar.
 - `test/lambda.test.mjs`: eventos de Function URL armados a mano. Sin `Authorization` contesta `401` y ni siquiera crea el cliente; distingue sesión de token en el header; `initialize`, `tools/list` y `tools/call` andan con credencial; `guardar_medicion` no escribe sin confirmación; `GET /salud` contesta sin credencial; `GET /` contesta `405`; `OPTIONS` contesta `204`; si falta configuración, `500` con el detalle.
 - `test/oauth.test.mjs`: descubrimiento, registro dinámico, consentimiento (contraseña mala, PKCE que no corresponde), canje, código que no se repite, alcance que elige el usuario, renovación, revocación (corta el access y el refresh, y cierra la sesión del backend), vencimientos, y que en la tabla quede el hash y no el token.
-- `test/alcance.test.mjs`: qué herramientas ve cada credencial. Un token de solo lectura ve tres y no puede llamar a `guardar_medicion`; uno de lectura y escritura ve cuatro; la sesión de la cuenta sigue viendo las cuatro; sin OAuth configurado el servidor anda igual y `/authorize` no existe.
+- `test/alcance.test.mjs`: qué herramientas ve cada credencial. Un token de solo lectura ve tres y no puede llamar a `guardar_medicion` ni a `cambiar_recordatorio`; uno de lectura y escritura ve cinco; la sesión de la cuenta sigue viendo las cinco; sin OAuth configurado el servidor anda igual y `/authorize` no existe.
 
 ## Prueba de solo lectura contra el backend real
 
@@ -402,6 +418,6 @@ Con credencial hace las consultas de lectura de las herramientas y muestra qué 
 
 ## Lo que falta
 
-- **El botón en la app.** Copiar la sesión desde Ajustes. Con OAuth, un conector remoto ya no necesita ese paso; el botón sigue faltando para el modo stdio.
-- **Editar y borrar.** Las herramientas de escritura de hoy son solo `guardar_medicion`. Editar y borrar necesitan el id, y las dos tendrían que pedir confirmación igual que guardar.
-- **La hora del recordatorio.** El envío diario es un cron global de las 21:00, igual para todas las cuentas. Una hora por usuario es una decisión aparte, no una herramienta de este servidor.
+- **Editar y borrar.** Las herramientas de escritura de hoy son `guardar_medicion` y `cambiar_recordatorio`. Editar y borrar una medición necesitan el id, y las dos tendrían que pedir confirmación igual que guardar.
+- **El recordatorio en la app.** La hora se cambia desde la IA; la app todavía no tiene una pantalla para elegirla. Tampoco tiene dónde ver que el aviso está apagado.
+- **La programación cada cuarto de hora.** El código de `push-server/` ya la aprovecha, pero el cambio de la programación de EventBridge se hace en la consola de AWS.

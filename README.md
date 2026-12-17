@@ -4,7 +4,7 @@
 
 **Demo de portfolio hecha con AWS Amplify:** app web para registrar y consultar mediciones de presión arterial, glucosa y peso. Cada cuenta tiene su propio espacio de datos y puede revisar un historial en lista o gráfico.
 
-> **Aviso:** Es una app de prueba. Los datos pueden borrarse sin aviso, así que no cargues mediciones reales.
+> **Aviso:** Es una app de prueba. Los datos pueden borrarse sin aviso: no la uses como historial clínico.
 
 ## Demo
 
@@ -21,7 +21,9 @@
 - Modo claro y oscuro.
 - PWA instalable. La interfaz puede abrir sin conexión luego de la primera carga; consultar o guardar mediciones requiere conexión.
 - Notificaciones push: se activan por navegador en la pestaña Ajustes, con un botón para enviarse una notificación de prueba.
+- Recordatorio diario, con una hora por usuario y la opción de apagarlo.
 - Copiar la sesión desde Ajustes, para conectar una IA de confianza al servidor MCP de Medida Diaria.
+- Servidor MCP con OAuth: un conector remoto entra con la cuenta, elige solo lectura o lectura y escritura, y se puede revocar.
 
 ## Hecho con AWS
 
@@ -63,8 +65,13 @@ npm run preview
 
 ## Servidor MCP
 
-La carpeta [`mcp-server/`](mcp-server/) tiene un servidor MCP para consultar y cargar mediciones desde una IA de confianza (Claude Desktop, Claude Code). Usa la sesión de cada usuario y las reglas por fila: no hay ninguna clave de servicio. Instrucciones en [`mcp-server/README.md`](mcp-server/README.md).
+La carpeta [`mcp-server/`](mcp-server/) tiene un servidor MCP para que una IA de confianza (Claude Desktop, Claude Code, la que uses) consulte y cargue mediciones y cambie el recordatorio. Se conecta de dos formas, y conviven:
+
+- **Conector remoto con OAuth.** El cliente se registra solo, la persona entra con su cuenta y elige solo lectura o lectura y escritura. Cada cliente tiene su token, se renueva solo y se puede revocar.
+- **Sesión copiada de la app.** Ajustes → Conectar una IA → Copiar mi sesión, y esa sesión va en el `Authorization` de cada pedido. Dura siete días. Sirve para el modo local (stdio) y para probar con `curl`.
+
+Las dos formas usan las reglas por fila de PostgreSQL: el servidor no tiene ninguna clave de servicio y ve exactamente lo que ve esa cuenta. Instrucciones en [`mcp-server/README.md`](mcp-server/README.md).
 
 ## Alcance y advertencias
 
-Medida Diaria es una demo de portfolio, no un servicio clínico. No cargues datos personales ni mediciones reales. Los datos pueden borrarse sin aviso y no se garantiza su conservación o integridad. Los valores y colores de referencia son orientativos y no reemplazan la opinión de tu médico.
+Medida Diaria es una demo de portfolio, no un servicio clínico. Los datos pueden borrarse sin aviso y no se garantiza su conservación ni su integridad: sirve para probar la app, no para guardar el único registro de tus mediciones. Si le das acceso a una IA, trabaja con tu propia sesión o con un token OAuth que le autorices y ve lo mismo que ves vos; no hay ninguna clave de servicio que le abra la base. Los valores y colores de referencia son orientativos y no reemplazan la opinión de tu médico.
