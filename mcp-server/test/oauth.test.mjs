@@ -132,6 +132,10 @@ test('el consentimiento pide PKCE S256 y un cliente conocido', async () => {
     })
   );
   assert.equal(desconocido.statusCode, 400);
+  /* La página de error tiene que traer el motivo: una respuesta 400 vacía deja
+     a la persona mirando una pantalla en blanco sin saber qué pasó. */
+  assert.match(desconocido.headers['content-type'], /text\/html/);
+  assert.match(desconocido.body, /no está registrada/);
 
   const sinPkce = await router(
     evento({
@@ -151,6 +155,7 @@ test('el consentimiento pide PKCE S256 y un cliente conocido', async () => {
     })
   );
   assert.equal(otraVuelta.statusCode, 400);
+  assert.match(otraVuelta.body, /no coincide con la registrada/);
 });
 
 test('el formulario muestra el cliente y guarda el pedido', async () => {

@@ -214,7 +214,7 @@ export function crearRouterOauth({
 
     const cliente = clienteId ? await almacen.traer('client#' + clienteId) : null;
     if (!cliente) {
-      return html(400, paginaError({ titulo: 'Cliente desconocido', mensaje: 'La aplicación que pide el acceso no está registrada.' }).body);
+      return html(400, paginaError({ titulo: 'Cliente desconocido', mensaje: 'La aplicación que pide el acceso no está registrada.' }));
     }
     if (!Array.isArray(cliente.redirect_uris) || !cliente.redirect_uris.includes(redirectUri)) {
       return html(400, paginaError({ titulo: 'Dirección no permitida', mensaje: 'La dirección de vuelta no coincide con la registrada para esa aplicación.' }));
