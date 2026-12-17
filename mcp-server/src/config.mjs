@@ -33,6 +33,14 @@ export function leerConfig(env = process.env, { requerirCredencial = true } = {}
     texto(env.MEDIDA_DIARIA_PUBLISHABLE_KEY) || texto(env.AMPLIFY_BACKEND_PUBLISHABLE_KEY);
   const zona = texto(env.MEDIDA_DIARIA_ZONA) || 'America/Argentina/Buenos_Aires';
 
+  /* Servidor de autorización OAuth. Las tres primeras son las que lo prenden:
+     sin tabla, clave o URL pública no se atiende ninguna ruta OAuth y el
+     servidor sigue funcionando como hasta ahora, solo con la sesión. */
+  const oauthTabla = texto(env.MEDIDA_DIARIA_OAUTH_TABLA);
+  const oauthClaveKms = texto(env.MEDIDA_DIARIA_OAUTH_KMS_KEY);
+  const oauthIssuer = texto(env.MEDIDA_DIARIA_OAUTH_ISSUER).replace(/\/+$/, '');
+  const oauthCacheMs = Number(texto(env.MEDIDA_DIARIA_OAUTH_CACHE_MS) || 30000);
+
   /* La sesión gana sobre el token: si están las dos, se usa la que dura. */
   const sesion = texto(env.MEDIDA_DIARIA_SESION);
   const token = texto(env.MEDIDA_DIARIA_TOKEN);
@@ -47,5 +55,14 @@ export function leerConfig(env = process.env, { requerirCredencial = true } = {}
     throw new ConfigIncompleta('Faltan variables de entorno: ' + faltan.join(', ') + '. Ver mcp-server/README.md.');
   }
 
-  return { backendUrl, publishableKey, credencial, zona };
+  return {
+    backendUrl,
+    publishableKey,
+    credencial,
+    zona,
+    oauthTabla,
+    oauthClaveKms,
+    oauthIssuer,
+    oauthCacheMs: Number.isFinite(oauthCacheMs) ? oauthCacheMs : 30000,
+  };
 }

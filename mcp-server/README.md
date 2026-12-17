@@ -27,7 +27,7 @@ En los dos modos hacen falta la URL del backend y la clave publicable. La creden
 | Modo | Credencial |
 | --- | --- |
 | stdio | Variable de entorno `MEDIDA_DIARIA_SESION` (o `MEDIDA_DIARIA_TOKEN`). Sin credencial el proceso no arranca. |
-| Función HTTP | Header `Authorization: Bearer <sesión>` en cada pedido. Sin header, `401`. |
+| Función HTTP | Header `Authorization: Bearer <sesión>` en cada pedido. También acepta un token OAuth (`mdat_…`) del propio servidor. Sin credencial, `401` con la dirección de descubrimiento en el cuerpo. |
 
 ### La sesión es la credencial que sirve
 
@@ -50,6 +50,10 @@ Se aceptan las tres formas, y se distinguen solas:
 | `MEDIDA_DIARIA_SESION` | Solo stdio: la sesión del usuario. Es la que conviene. |
 | `MEDIDA_DIARIA_TOKEN` | Solo stdio: un token de 15 minutos, para probar. Si están las dos, gana la sesión. |
 | `MEDIDA_DIARIA_ZONA` | Opcional. Zona horaria para las fechas sin hora. Por defecto `America/Argentina/Buenos_Aires`. |
+| `MEDIDA_DIARIA_OAUTH_TABLA` | Tabla de clientes y tokens OAuth. Sin esto el OAuth queda apagado y el servidor atiende solo con sesión. |
+| `MEDIDA_DIARIA_OAUTH_KMS_KEY` | Clave de KMS para cifrar la sesión que se guarda con cada token. |
+| `MEDIDA_DIARIA_OAUTH_ISSUER` | Opcional. Dirección pública del servidor, la que va en la metadata. Si falta, se deduce del pedido. |
+| `MEDIDA_DIARIA_OAUTH_CACHE_MS` | Opcional. Cuánto se recuerda un token válido antes de volver a la tabla. Por defecto `30000`. |
 
 Es el mismo camino que ya usa `push-server/index.mjs`: clave publicable en `apikey`, credencial del usuario en `Authorization: Bearer`. El servidor no filtra por dueño ni le cree a nada de lo que le manda el modelo; consulta y la base recorta.
 
@@ -224,6 +228,94 @@ Verificado contra la URL desplegada: `GET /salud` contesta `200`, un `POST` sin 
 - **Tiempo.** El stack pone 15 segundos de timeout, de sobra para estas consultas. La primera invocación después de un rato paga el arranque en frío (unos 400 ms).
 - **La clave publicable no es un secreto.** Va en el template como parámetro porque cambia por entorno; es la misma que la app manda desde el navegador.
 
+## OAuth para el conector remoto
+
+Un conector remoto de Claude Desktop no manda una sesión: espera OAuth. El servidor ahora también emite sus propios tokens, para que cada cliente tenga el suyo, se pueda cortar solo y no vea la cuenta entera.
+
+### El diseño, en seis líneas
+
+1. El mismo servidor es servidor de autorización: publica `/.well-known/oauth-protected-resource` y `/.well-known/oauth-authorization-server`, y a un pedido sin credencial o con un token vencido le contesta `401` con la dirección de descubrimiento.
+2. El cliente se registra solo en `/register`: cliente público, sin secreto, con PKCE obligatorio (solo S256).
+3. `/authorize` muestra la pantalla de consentimiento propia: se entra con el mail y la contraseña de Medida Diaria (el mismo login de Amplify) y se elige el alcance.
+4. El código se canjea en `/token` por un access token opaco (`mdat_…`, una hora) y un refresh token (`mdrt_…`, 30 días) que rota en cada uso.
+5. Cada token lleva adentro, cifrada con KMS, la sesión del backend que se creó al autorizar: el servidor consulta con la sesión de esa persona y las reglas por fila siguen recortando. No hay clave de servicio en ningún lado.
+6. `/revoke` borra el token y cierra esa sesión del backend, así el cliente desaparece de la lista de sesiones de la cuenta sin cambiar la contraseña ni tocar las otras sesiones.
+
+### Las rutas
+
+| Ruta | Qué hace |
+| --- | --- |
+| `GET /.well-known/oauth-protected-resource` | Qué recurso es y quién lo autoriza (el propio servidor). |
+| `GET /.well-known/oauth-authorization-server` | Endpoints, `S256`, `authorization_code` y `refresh_token`. |
+| `POST /register` | Registro dinámico de clientes. Los redirect tienen que ser `https` o `localhost`. |
+| `GET /authorize` | Pantalla de consentimiento. |
+| `POST /authorize` | Login y consentimiento: contesta `302` con `code` y `state`. |
+| `POST /token` | Canje del código y renovación con `refresh_token`. |
+| `POST /revoke` | Corta el acceso de un cliente. |
+
+Sin `MEDIDA_DIARIA_OAUTH_TABLA` el OAuth queda apagado: esas rutas no existen y el servidor atiende solo con sesión, como hasta ahora.
+
+### Dónde se guardan los clientes y los tokens
+
+En DynamoDB, en la misma cuenta y el mismo stack: tabla `TablaOauth`, pago por uso, TTL en el atributo `exp` (DynamoDB borra solo lo vencido) y cifrado en reposo. Una sola tabla, con el tipo en el prefijo de la clave:
+
+| Clave | Qué guarda | Dura |
+| --- | --- | --- |
+| `client#<id>` | cliente: nombre, redirects, alcance pedido | sin vencimiento |
+| `req#<id>` | pedido de autorización en curso | 10 min |
+| `code#<hash>` | código de autorización, un solo uso | 5 min |
+| `at#<hash>` | access token: alcance, sesión cifrada, a qué refresh apunta | 1 hora |
+| `rt#<hash>` | refresh token: a qué access apunta | 30 días |
+
+Los tokens no se guardan enteros: se guarda su SHA-256. Quien lea la tabla no puede usar lo que encuentra. La sesión del backend que va con cada token está cifrada con una clave de KMS del stack (`ClaveOauth`, rotación anual) y un contexto de cifrado fijo, así que la tabla sola no alcanza para entrar a ninguna cuenta.
+
+Access y refresh se apuntan entre sí, y al renovar se tira el access anterior. Por eso revocar cualquiera de los dos corta el permiso entero: no queda un token viejo ni una forma de pedir uno nuevo.
+
+### Los alcances
+
+Dos, y se pueden separar: `mediciones:read` y `mediciones:write`.
+
+La pantalla arranca en **Solo lectura** y solo ofrece "Lectura y escritura" si el cliente la pidió. Con un token de solo lectura, `guardar_medicion` no existe para ese cliente: no aparece en `tools/list` y llamarla contesta "herramienta no encontrada". Escribir sigue necesitando `confirmado: true`, igual que con la sesión.
+
+### Cuánto cuesta validar cada pedido
+
+Un pedido con token hace una lectura a DynamoDB y un descifrado con KMS, y el resultado queda 30 segundos en la memoria de la instancia (`MEDIDA_DIARIA_OAUTH_CACHE_MS`). En una conversación seguida no vuelve a la tabla por cada mensaje. La contra es que un token recién revocado puede andar hasta 30 segundos más. Un pedido con sesión no cambia en nada: no toca DynamoDB.
+
+### Desplegar
+
+Los recursos nuevos los crea el mismo stack:
+
+```bash
+npm ci --omit=dev
+sam deploy --template-file template.yaml --stack-name medida-diaria-mcp-production \
+  --resolve-s3 --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
+  --parameter-overrides BackendUrl='...' PublishableKey='...' AppOrigin='https://medida-diaria.amplify.app'
+```
+
+Agrega la tabla, la clave de KMS y los permisos de la función (`DynamoDBCrudPolicy` sobre la tabla y `kms:Encrypt`/`kms:Decrypt` sobre la clave). No toca la base de los usuarios ni la forma en que se autentican los pedidos que ya andan.
+
+### Registrar un cliente a mano (para probar)
+
+```bash
+curl -sS -X POST '<FunctionUrl>/register' -H 'content-type: application/json' \
+  -d '{"client_name":"Prueba","redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"scope":"mediciones:read mediciones:write","token_endpoint_auth_method":"none"}'
+```
+
+Devuelve `client_id`. El `code_verifier` lo genera el cliente y manda el `code_challenge` (S256) en `/authorize`; el servidor no lo conoce hasta el canje.
+
+### Revocar
+
+```bash
+curl -sS -X POST '<FunctionUrl>/revoke' -H 'content-type: application/x-www-form-urlencoded' \
+  -d 'token=mdat_...'
+```
+
+Borra el access token, el refresh token y cierra la sesión del backend que había abierto ese cliente. El cliente deja de andar en el acto (salvo el cache de 30 segundos) y esa sesión desaparece de las sesiones activas de la cuenta. Funciona igual pasando el refresh token.
+
+### Probado de punta a punta
+
+Contra un stack de prueba (no producción), con la cuenta de prueba y un cliente registrado por `/register`: descubrimiento, registro, consentimiento, código, canje, `initialize`, `tools/list` con tres herramientas (sin `guardar_medicion`), `leer_mediciones` con datos reales, `guardar_medicion` rechazada por un token de solo lectura, renovación con refresh, y revocación. También: un redirect `http` que no es localhost se rechaza, un `client_id` desconocido contesta `400`, y un token inventado contesta `401` con la dirección de descubrimiento en el cuerpo y en el header.
+
 ## Conectarlo a Claude
 
 ### Claude Desktop, con el modo stdio
@@ -269,7 +361,14 @@ claude mcp add --transport http medida-diaria '<FunctionUrl>' \
   --header "Authorization: Bearer $(cat ~/.medida-diaria-sesion)"
 ```
 
-Un conector remoto de Claude Desktop, en cambio, espera OAuth; eso queda para cuando se agregue. Hoy Desktop usa el modo stdio.
+Un conector remoto de Claude Desktop, en cambio, espera OAuth: se agrega como conector personalizado con la Function URL y sigue el camino del apartado anterior.
+
+### Claude Desktop, con el conector remoto
+
+1. Ajustes, Conectores, Agregar conector personalizado.
+2. Nombre: Medida Diaria. Dirección: la Function URL.
+3. Claude abre el navegador en la pantalla de consentimiento. Ahí se entra con el mail y la contraseña de Medida Diaria y se elige **Solo lectura** o **Lectura y escritura**.
+4. Listo: el cliente guarda su token y lo renueva solo. Para cortarle el acceso, se revoca el token (ver "Revocar"); la cuenta y las otras sesiones quedan como estaban.
 
 ## Pruebas
 
@@ -277,7 +376,7 @@ Un conector remoto de Claude Desktop, en cambio, espera OAuth; eso queda para cu
 npm test
 ```
 
-61 pruebas con datos simulados, sin red y sin tocar la cuenta de nadie:
+86 pruebas con datos simulados, sin red y sin tocar la cuenta de nadie:
 
 - `test/fechas.test.mjs`: una fecha sin hora se interpreta en la zona del usuario (Buenos Aires), no en UTC; un ISO completo no se corre; el fin de un rango por fecha incluye el día entero.
 - `test/sesion.test.mjs`: qué formas de sesión se aceptan (JSON, cookie pelada, `nombre=valor`, token), cuáles se rechazan, y que el cliente quede armado en modo token con la sesión sembrada en el almacén que el propio cliente va a leer.
@@ -285,6 +384,8 @@ npm test
 - `test/servidor.test.mjs`: un cliente MCP real se conecta al servidor por un transporte en memoria, lista las herramientas y las llama, y comprueba que `guardar_medicion` no escribe sin confirmación.
 - `test/stdio.test.mjs`: lanza `src/index.mjs` como proceso hijo, igual que Claude Desktop, y pide la lista de herramientas; sin variables de entorno avisa qué falta, y con una sesión que no sirve avisa al arrancar.
 - `test/lambda.test.mjs`: eventos de Function URL armados a mano. Sin `Authorization` contesta `401` y ni siquiera crea el cliente; distingue sesión de token en el header; `initialize`, `tools/list` y `tools/call` andan con credencial; `guardar_medicion` no escribe sin confirmación; `GET /salud` contesta sin credencial; `GET /` contesta `405`; `OPTIONS` contesta `204`; si falta configuración, `500` con el detalle.
+- `test/oauth.test.mjs`: descubrimiento, registro dinámico, consentimiento (contraseña mala, PKCE que no corresponde), canje, código que no se repite, alcance que elige el usuario, renovación, revocación (corta el access y el refresh, y cierra la sesión del backend), vencimientos, y que en la tabla quede el hash y no el token.
+- `test/alcance.test.mjs`: qué herramientas ve cada credencial. Un token de solo lectura ve tres y no puede llamar a `guardar_medicion`; uno de lectura y escritura ve cuatro; la sesión de la cuenta sigue viendo las cuatro; sin OAuth configurado el servidor anda igual y `/authorize` no existe.
 
 ## Prueba de solo lectura contra el backend real
 
@@ -301,7 +402,6 @@ Con credencial hace las consultas de lectura de las herramientas y muestra qué 
 
 ## Lo que falta
 
-- **OAuth.** Un conector remoto de Claude Desktop necesita OAuth. Mientras tanto, la sesión en el header alcanza para probar de punta a punta con Claude Code o con curl.
-- **El botón en la app.** Copiar la sesión desde Ajustes. Sin eso, cada persona depende del script.
+- **El botón en la app.** Copiar la sesión desde Ajustes. Con OAuth, un conector remoto ya no necesita ese paso; el botón sigue faltando para el modo stdio.
 - **Editar y borrar.** Las herramientas de escritura de hoy son solo `guardar_medicion`. Editar y borrar necesitan el id, y las dos tendrían que pedir confirmación igual que guardar.
 - **La hora del recordatorio.** El envío diario es un cron global de las 21:00, igual para todas las cuentas. Una hora por usuario es una decisión aparte, no una herramienta de este servidor.

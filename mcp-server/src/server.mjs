@@ -22,6 +22,7 @@ import {
   rangoAPartirDeTexto,
 } from './mediciones.mjs';
 import { formatearFechaHora, formatearFecha } from './fechas.mjs';
+import { ALCANCE_ESCRITURA } from './oauth/constantes.mjs';
 
 const NOMBRE = 'medida-diaria';
 const VERSION = '0.1.0';
@@ -167,8 +168,13 @@ function errorDeHerramienta(error) {
   return { content: [{ type: 'text', text: mensaje }], isError: true };
 }
 
-export function crearServidor({ backend, zona }) {
+/* `alcance` dice qué puede hacer la credencial con la que se entró. Con la
+   sesión de la cuenta viene en null y se puede todo, como hasta ahora. Con un
+   token OAuth viene la lista de alcances: si no incluye escritura, la
+   herramienta de guardar ni siquiera se registra, así el cliente no la ve. */
+export function crearServidor({ backend, zona, alcance = null }) {
   const servidor = new McpServer({ name: NOMBRE, version: VERSION });
+  const puedeEscribir = !alcance || alcance.includes(ALCANCE_ESCRITURA);
 
   servidor.registerTool(
     'leer_mediciones',
@@ -237,6 +243,7 @@ export function crearServidor({ backend, zona }) {
     }
   );
 
+  if (puedeEscribir) {
   servidor.registerTool(
     'guardar_medicion',
     {
@@ -291,6 +298,7 @@ export function crearServidor({ backend, zona }) {
       }
     }
   );
+  }
 
   servidor.registerTool(
     'resumen',
