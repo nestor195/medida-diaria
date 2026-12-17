@@ -41,7 +41,7 @@ console.log('');
 async function probarAnonimo() {
   const anonimo = createClient(backendUrl, publishableKey);
 
-  for (const tabla of ['mediciones', 'tipos_medicion', 'push_subscriptions']) {
+  for (const tabla of ['mediciones', 'tipos_medicion', 'push_subscriptions', 'recordatorios']) {
     const { data, error } = await anonimo.from(tabla).select('*').limit(1);
     if (error) {
       console.log(`sin sesión · ${tabla}: rechazado (${error.code || 'sin código'}: ${error.message})`);
@@ -71,7 +71,9 @@ async function probarConSesion() {
   }
 
   const push = await estadoRecordatorio(backend);
-  console.log(`recordatorio: ${push.activo ? `${push.cantidad} dispositivo(s)` : 'sin suscripciones'}`);
+  console.log(
+    `recordatorio: ${push.activo ? 'prendido' : 'apagado'} a las ${push.hora}, ${push.cantidad} dispositivo(s) suscripto(s)`
+  );
 }
 
 try {
