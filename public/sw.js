@@ -2,7 +2,7 @@
    Guarda el shell de la app para que abra sin conexion y se actualice sola
    cuando hay una version nueva. La API vive en otro dominio: no se toca. */
 
-const VERSION = '2026-12-12.3';
+const VERSION = '2026-12-16.1';
 const CACHE = 'medida-diaria-' + VERSION;
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png'];
 
