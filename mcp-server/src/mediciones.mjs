@@ -5,6 +5,7 @@
    (src/server.mjs) se encarga de eso. */
 
 import { consultar } from './backend.mjs';
+import { leerRecordatorio } from './recordatorio.mjs';
 import { interpretarFecha, finDelDia, formatearFechaHora } from './fechas.mjs';
 
 const CAMPOS_MEDICION = 'id, tipo_id, valor, valor2, pulso, unidad, fecha_hora, observacion, created_at';
@@ -230,9 +231,12 @@ export async function estadoRecordatorio(backend) {
   }));
 
   const pruebas = dispositivos.map((d) => d.ultima_prueba).filter(Boolean).sort();
+  const config = await leerRecordatorio(backend);
 
   return {
-    activo: dispositivos.length > 0,
+    activo: config.activo,
+    hora: config.hora,
+    ultimo_envio: config.ultimo_envio,
     cantidad: dispositivos.length,
     ultima_prueba: pruebas.length ? pruebas[pruebas.length - 1] : null,
     dispositivos,

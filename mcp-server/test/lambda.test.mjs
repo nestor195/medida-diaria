@@ -152,7 +152,13 @@ test('tools/list devuelve las cuatro herramientas', async () => {
 
   assert.equal(salida.statusCode, 200);
   const nombres = mensaje(salida).result.tools.map((t) => t.name).sort();
-  assert.deepEqual(nombres, ['estado_recordatorio', 'guardar_medicion', 'leer_mediciones', 'resumen']);
+  assert.deepEqual(nombres, [
+    'cambiar_recordatorio',
+    'estado_recordatorio',
+    'guardar_medicion',
+    'leer_mediciones',
+    'resumen',
+  ]);
 });
 
 test('tools/call lee las mediciones con el token del pedido', async () => {

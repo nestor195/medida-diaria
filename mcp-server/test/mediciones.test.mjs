@@ -226,9 +226,13 @@ test('estado_recordatorio sin suscripciones', async () => {
   const backend = crearBackendFalso();
   const datos = await estadoRecordatorio(backend);
 
-  assert.equal(datos.activo, false);
+  /* Sin fila en recordatorios el recordatorio viene prendido a las 21:00: es
+     como venía funcionando la función de push antes de que se pudiera cambiar. */
+  assert.equal(datos.activo, true);
+  assert.equal(datos.hora, '21:00');
   assert.equal(datos.cantidad, 0);
   assert.equal(datos.ultima_prueba, null);
+  assert.equal(datos.ultimo_envio, null);
 });
 
 test('estado_recordatorio con dos navegadores y la última prueba', async () => {

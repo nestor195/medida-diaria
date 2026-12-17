@@ -1,8 +1,8 @@
 /* Backend simulado para las pruebas.
 
    Imita lo justo del cliente del backend (from / select / eq / gte / lte /
-   order / limit / insert) como para probar las herramientas sin red y sin
-   tocar la cuenta de nadie. Cada consulta queda registrada, así las pruebas
+   order / limit / insert / update) como para probar las herramientas sin red y
+   sin tocar la cuenta de nadie. Cada consulta queda registrada, así las pruebas
    pueden comprobar qué se pidió. */
 
 const TIPOS_POR_DEFECTO = [
@@ -73,6 +73,12 @@ class Consulta {
     return this;
   }
 
+  update(fila) {
+    this.accion = 'update';
+    this.fila = fila;
+    return this;
+  }
+
   ejecutar() {
     const registro = this.backend.registro;
     registro.consultas.push({
@@ -85,6 +91,20 @@ class Consulta {
 
     const filas = this.backend.tablas[this.tabla];
     if (!filas) return { data: null, error: { message: `no existe la tabla ${this.tabla}`, code: '42P01' } };
+
+    if (this.accion === 'update') {
+      const alcanzadas = filas.filter((fila) =>
+        this.filtros.every((filtro) => {
+          if (filtro.tipo === 'eq') return iguales(fila[filtro.columna], filtro.valor);
+          if (filtro.tipo === 'gte') return comparar(fila[filtro.columna], filtro.valor) >= 0;
+          if (filtro.tipo === 'lte') return comparar(fila[filtro.columna], filtro.valor) <= 0;
+          return true;
+        })
+      );
+      for (const fila of alcanzadas) Object.assign(fila, this.fila);
+      registro.actualizaciones.push({ tabla: this.tabla, fila: this.fila, alcanzadas: alcanzadas.length });
+      return { data: this.pideColumnas ? alcanzadas.map((fila) => ({ ...fila })) : null, error: null };
+    }
 
     if (this.accion === 'insert') {
       const nueva = {
@@ -130,8 +150,9 @@ export function crearBackendFalso(datos = {}) {
       tipos_medicion: datos.tipos_medicion ? [...datos.tipos_medicion] : [...TIPOS_POR_DEFECTO],
       mediciones: datos.mediciones ? [...datos.mediciones] : [],
       push_subscriptions: datos.push_subscriptions ? [...datos.push_subscriptions] : [],
+      recordatorios: datos.recordatorios ? [...datos.recordatorios] : [],
     },
-    registro: { consultas: [], inserciones: [] },
+    registro: { consultas: [], inserciones: [], actualizaciones: [] },
     siguienteId: datos.siguienteId ?? 500,
     from(tabla) {
       return new Consulta(backend, tabla);
@@ -152,6 +173,7 @@ export function crearBackendConError(error) {
         order: () => consulta,
         limit: () => consulta,
         insert: () => consulta,
+        update: () => consulta,
         then: (resolver) => resolver({ data: null, error }),
       };
       return consulta;

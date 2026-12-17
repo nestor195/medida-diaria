@@ -1,11 +1,15 @@
 /* Servidor MCP de Medida Diaria.
 
-   Cuatro herramientas, todas con la sesión del usuario que llega por entorno:
+   Cinco herramientas, todas con la credencial del usuario que llega por entorno
+   o en el header (la sesión de la cuenta o un token OAuth de alcance acotado):
 
    - leer_mediciones: consulta el historial.
    - guardar_medicion: carga una medición, pero solo con confirmación explícita.
    - resumen: promedios y cantidades por tipo en los últimos N días.
-   - estado_recordatorio: si el usuario tiene notificaciones activas.
+   - estado_recordatorio: si el recordatorio está prendido, a qué hora y en qué
+     dispositivos llega.
+   - cambiar_recordatorio: prende, apaga o cambia la hora, también con
+     confirmación explícita.
 
    No hay ninguna clave de servicio ni forma de saltear las reglas por fila:
    todo se consulta con el token del usuario. */
@@ -22,6 +26,7 @@ import {
   rangoAPartirDeTexto,
 } from './mediciones.mjs';
 import { formatearFechaHora, formatearFecha } from './fechas.mjs';
+import { cambiarRecordatorio } from './recordatorio.mjs';
 import { ALCANCE_ESCRITURA } from './oauth/constantes.mjs';
 
 const NOMBRE = 'medida-diaria';
@@ -135,13 +140,22 @@ function textoResumen(datos, zona) {
 }
 
 function textoRecordatorio(datos, zona) {
-  if (!datos.activo) {
-    return 'No hay ningún navegador suscripto a las notificaciones: no va a recibir el recordatorio. Se activa desde la pestaña Ajustes de la app, en cada dispositivo.';
+  const lineas = [];
+
+  if (datos.activo) {
+    lineas.push(`Recordatorio diario prendido: todos los días a las ${datos.hora} (hora de Argentina).`);
+  } else {
+    lineas.push('Recordatorio diario apagado: no se manda ningún aviso automático.');
   }
 
-  const lineas = [
-    `Notificaciones activas en ${datos.cantidad} dispositivo${datos.cantidad === 1 ? '' : 's'}.`,
-  ];
+  if (!datos.cantidad) {
+    lineas.push(
+      'No hay ningún navegador suscripto a las notificaciones, así que el aviso no llegaría a ningún lado. Se activan desde la pestaña Ajustes de la app, en cada dispositivo.'
+    );
+    return lineas.join('\n');
+  }
+
+  lineas.push(`Notificaciones activas en ${datos.cantidad} dispositivo${datos.cantidad === 1 ? '' : 's'}.`);
   for (const dispositivo of datos.dispositivos) {
     let linea = '- ' + (dispositivo.navegador || 'navegador sin identificar');
     if (dispositivo.desde) linea += ` (suscripto el ${formatearFechaHora(dispositivo.desde, zona)})`;
@@ -153,6 +167,33 @@ function textoRecordatorio(datos, zona) {
   if (datos.ultima_prueba) {
     lineas.push(`Última prueba enviada: ${formatearFechaHora(datos.ultima_prueba, zona)}.`);
   }
+  if (datos.ultimo_envio) {
+    lineas.push(`Último recordatorio enviado: ${datos.ultimo_envio}.`);
+  }
+  return lineas.join('\n');
+}
+
+function describirRecordatorio(recordatorio) {
+  return recordatorio.activo
+    ? `prendido, todos los días a las ${recordatorio.hora} (hora de Argentina)`
+    : 'apagado';
+}
+
+function textoCambiarRecordatorio(resultado) {
+  const lineas = [];
+
+  if (!resultado.guardado) {
+    lineas.push('No cambié nada todavía.');
+    lineas.push('');
+    lineas.push('Así quedaría el recordatorio: ' + describirRecordatorio(resultado.recordatorio) + '.');
+    lineas.push(
+      'Para cambiarlo, pedile al usuario que lo confirme en la conversación y volvé a llamar a cambiar_recordatorio con confirmado: true.'
+    );
+    return lineas.join('\n');
+  }
+
+  lineas.push('Listo: el recordatorio queda ' + describirRecordatorio(resultado.recordatorio) + '.');
+  lineas.push('Antes estaba ' + describirRecordatorio(resultado.anterior) + '.');
   return lineas.join('\n');
 }
 
@@ -334,10 +375,12 @@ export function crearServidor({ backend, zona, alcance = null }) {
     {
       title: 'Estado del recordatorio',
       description:
-        'Dice si el usuario tiene notificaciones push activas, en cuántos dispositivos y cuándo fue la última prueba. Solo lectura.',
+        'Dice si el recordatorio diario está prendido, a qué hora se manda, en cuántos dispositivos hay notificaciones activas y cuándo fue la última prueba o el último envío. Solo lectura.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       outputSchema: z.object({
         activo: z.boolean(),
+        hora: z.string(),
+        ultimo_envio: z.string().nullable(),
         cantidad: z.number(),
         ultima_prueba: z.string().nullable(),
         dispositivos: z.array(
@@ -362,6 +405,49 @@ export function crearServidor({ backend, zona, alcance = null }) {
       }
     }
   );
+
+  if (puedeEscribir) {
+    servidor.registerTool(
+      'cambiar_recordatorio',
+      {
+        title: 'Cambiar el recordatorio',
+        description:
+          'Prende o apaga el recordatorio diario y cambia la hora a la que se manda. NO escribe nada si se llama sin confirmado: true: en ese caso devuelve cómo quedaría. Llamala primero sin confirmado para mostrarle al usuario qué va a cambiar, y volvé a llamarla con confirmado: true solo cuando el usuario lo haya confirmado explícitamente en la conversación.',
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+        inputSchema: z.object({
+          activo: z.boolean().optional().describe('true para prender el recordatorio, false para apagarlo.'),
+          hora: z
+            .string()
+            .optional()
+            .describe('Hora a la que se manda, en formato de 24 horas y hora de Argentina: 07:30, 21:00.'),
+          confirmado: z
+            .boolean()
+            .optional()
+            .describe('true solo si el usuario confirmó explícitamente en la conversación que se cambie.'),
+        }),
+        outputSchema: z.object({
+          guardado: z.boolean(),
+          anterior: z.object({ activo: z.boolean(), hora: z.string() }),
+          recordatorio: z.object({ activo: z.boolean(), hora: z.string() }),
+        }),
+      },
+      async ({ activo, hora, confirmado }) => {
+        try {
+          const resultado = await cambiarRecordatorio(
+            backend,
+            { activo, hora },
+            { confirmado: confirmado === true }
+          );
+          return {
+            content: [{ type: 'text', text: textoCambiarRecordatorio(resultado) }],
+            structuredContent: resultado,
+          };
+        } catch (error) {
+          return errorDeHerramienta(error);
+        }
+      }
+    );
+  }
 
   return servidor;
 }

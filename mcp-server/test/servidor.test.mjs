@@ -43,13 +43,19 @@ function texto(resultado) {
     .join('\n');
 }
 
-test('el servidor publica las cuatro herramientas con sus descripciones', async () => {
+test('el servidor publica las cinco herramientas con sus descripciones', async () => {
   const { cliente, cerrar } = await conectar();
 
   const { tools } = await cliente.listTools();
   const nombres = tools.map((t) => t.name).sort();
 
-  assert.deepEqual(nombres, ['estado_recordatorio', 'guardar_medicion', 'leer_mediciones', 'resumen']);
+  assert.deepEqual(nombres, [
+    'cambiar_recordatorio',
+    'estado_recordatorio',
+    'guardar_medicion',
+    'leer_mediciones',
+    'resumen',
+  ]);
 
   const guardar = tools.find((t) => t.name === 'guardar_medicion');
   assert.equal(guardar.annotations?.readOnlyHint, false);
@@ -177,7 +183,11 @@ test('estado_recordatorio dice que no hay notificaciones', async () => {
   const resultado = await cliente.callTool({ name: 'estado_recordatorio', arguments: {} });
 
   assert.ok(!resultado.isError, texto(resultado));
-  assert.equal(resultado.structuredContent.activo, false);
+  /* Sin fila guardada el recordatorio viene prendido a las 21:00, como estaba. */
+  assert.equal(resultado.structuredContent.activo, true);
+  assert.equal(resultado.structuredContent.hora, '21:00');
+  assert.equal(resultado.structuredContent.cantidad, 0);
+  assert.match(texto(resultado), /todos los días a las 21:00/);
   assert.match(texto(resultado), /No hay ningún navegador suscripto/);
 
   await cerrar();
@@ -197,6 +207,60 @@ test('estado_recordatorio lista los navegadores suscriptos', async () => {
   assert.equal(resultado.structuredContent.activo, true);
   assert.equal(resultado.structuredContent.cantidad, 1);
   assert.match(texto(resultado), /Android Chrome/);
+
+  await cerrar();
+});
+
+test('cambiar_recordatorio muestra cómo quedaría y no escribe hasta la confirmación', async () => {
+  const { cliente, backend, cerrar } = await conectar({ mediciones: [], push_subscriptions: [] });
+
+  const vista = await cliente.callTool({
+    name: 'cambiar_recordatorio',
+    arguments: { hora: '07:30' },
+  });
+
+  assert.ok(!vista.isError, texto(vista));
+  assert.equal(vista.structuredContent.guardado, false);
+  assert.match(texto(vista), /No cambié nada todavía/);
+  assert.match(texto(vista), /a las 07:30/);
+  assert.equal(backend.registro.inserciones.length, 0);
+  assert.equal(backend.registro.actualizaciones.length, 0);
+
+  const confirmado = await cliente.callTool({
+    name: 'cambiar_recordatorio',
+    arguments: { hora: '07:30', confirmado: true },
+  });
+
+  assert.ok(!confirmado.isError, texto(confirmado));
+  assert.equal(confirmado.structuredContent.guardado, true);
+  assert.deepEqual(confirmado.structuredContent.recordatorio, { activo: true, hora: '07:30' });
+  assert.match(texto(confirmado), /Listo/);
+  assert.equal(backend.registro.inserciones.length, 1);
+
+  const estado = await cliente.callTool({ name: 'estado_recordatorio', arguments: {} });
+  assert.equal(estado.structuredContent.hora, '07:30');
+
+  await cerrar();
+});
+
+test('cambiar_recordatorio apaga el recordatorio y lo dice en el estado', async () => {
+  const { cliente, cerrar } = await conectar({
+    mediciones: [],
+    push_subscriptions: [{ id: 7, user_agent: 'Android Chrome', created_at: '2026-12-10T12:00:00.000Z', last_test_at: null }],
+    recordatorios: [{ owner_id: 'u-1', activo: true, hora: '21:00:00', ultimo_envio: null }],
+  });
+
+  const resultado = await cliente.callTool({
+    name: 'cambiar_recordatorio',
+    arguments: { activo: false, confirmado: true },
+  });
+  assert.ok(!resultado.isError, texto(resultado));
+  assert.deepEqual(resultado.structuredContent.recordatorio, { activo: false, hora: '21:00' });
+
+  const estado = await cliente.callTool({ name: 'estado_recordatorio', arguments: {} });
+  assert.equal(estado.structuredContent.activo, false);
+  assert.match(texto(estado), /Recordatorio diario apagado/);
+  assert.match(texto(estado), /Android Chrome/);
 
   await cerrar();
 });

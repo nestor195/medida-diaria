@@ -9,5 +9,8 @@
     "@aws-amplifygen3/backend-client-js": "^1.0.0",
     "@aws-sdk/credential-providers": "^3.1189.0",
     "web-push": "^4.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
   }
 }

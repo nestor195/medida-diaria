@@ -89,31 +89,33 @@ async function listar(handler, token) {
   return (respuesta.result?.tools || []).map((t) => t.name);
 }
 
-test('un token de solo lectura no expone la herramienta de guardar', async () => {
+test('un token de solo lectura no expone las herramientas que escriben', async () => {
   const handler = handlerCon({
     accesos: { 'mdat_lectura': { alcance: [ALCANCE_LECTURA], sesion: SESION } },
   });
   const nombres = await listar(handler, 'mdat_lectura');
   assert.equal(nombres.length, 3);
   assert.ok(!nombres.includes('guardar_medicion'));
+  assert.ok(!nombres.includes('cambiar_recordatorio'));
   assert.ok(nombres.includes('leer_mediciones'));
   assert.ok(nombres.includes('resumen'));
   assert.ok(nombres.includes('estado_recordatorio'));
 });
 
-test('un token de lectura y escritura ve las cuatro herramientas', async () => {
+test('un token de lectura y escritura ve las cinco herramientas', async () => {
   const handler = handlerCon({
     accesos: { 'mdat_total': { alcance: [ALCANCE_LECTURA, ALCANCE_ESCRITURA], sesion: SESION } },
   });
   const nombres = await listar(handler, 'mdat_total');
-  assert.equal(nombres.length, 4);
+  assert.equal(nombres.length, 5);
   assert.ok(nombres.includes('guardar_medicion'));
+  assert.ok(nombres.includes('cambiar_recordatorio'));
 });
 
-test('la sesión de la cuenta sigue viendo las cuatro herramientas', async () => {
+test('la sesión de la cuenta sigue viendo las cinco herramientas', async () => {
   const handler = handlerCon({ accesos: {} });
   const nombres = await listar(handler, SESION);
-  assert.equal(nombres.length, 4);
+  assert.equal(nombres.length, 5);
 });
 
 test('un token OAuth inválido devuelve 401 y dice dónde autorizarse', async () => {

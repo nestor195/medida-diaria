@@ -17,9 +17,16 @@ import { sendNotification, setVapidDetails } from 'web-push';
 import { createClient } from '@aws-amplifygen3/backend-client-js';
 import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
 
+import { HORA_POR_DEFECTO, ZONA_POR_DEFECTO, recordatoriosAVencer } from './recordatorios.mjs';
+
 const { AMPLIFY_BACKEND_URL, AMPLIFY_BACKEND_PUBLISHABLE_KEY, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT, APP_ORIGIN } = process.env;
 
 const ESPERA_ENTRE_PRUEBAS_MS = 60 * 1000;
+
+/* La hora del recordatorio es la del reloj de la persona: se interpreta en la
+   zona de la app. Argentina no tiene horario de verano, así que el cálculo es
+   estable todo el año. */
+const ZONA = process.env.MEDIDA_DIARIA_ZONA || ZONA_POR_DEFECTO;
 const ORIGEN = APP_ORIGIN || '*';
 
 /* Un recordatorio diario no sirve si llega al día siguiente: una hora de vida. */
@@ -99,27 +106,49 @@ const AVISO_RECORDATORIO = {
   tag: 'medida-diaria-recordatorio',
 };
 
-/* Manda el recordatorio a todas las suscripciones guardadas. Las que el
-   servicio de push da por vencidas (404/410) se borran: ese navegador ya no
-   existe y no tiene sentido reintentar todos los días. */
+/* Manda el recordatorio a quien le toca en esta corrida. La función corre cada
+   cuarto de hora; `recordatoriosAVencer` decide a quién (su hora ya llegó, no se
+   le mandó hoy y no lo apagó). Después de mandar, se anota la fecha del envío en
+   la fila del usuario para no repetirlo en la corrida siguiente.
+
+   Las suscripciones que el servicio de push da por vencidas (404/410) se borran:
+   ese navegador ya no existe y no tiene sentido reintentar todos los días. */
 async function enviarRecordatorios() {
   const { data: filas, error } = await backend
     .from('push_subscriptions')
-    .select('id, endpoint, p256dh_key, auth_key')
+    .select('id, owner_id, endpoint, p256dh_key, auth_key')
     .order('id', { ascending: true });
 
   if (error) throw new Error('No se pudieron leer las suscripciones: ' + (error.message || 'error'));
 
+  const { data: configuraciones, error: errorConfiguraciones } = await backend
+    .from('recordatorios')
+    .select('owner_id, activo, hora, ultimo_envio');
+
+  if (errorConfiguraciones) {
+    throw new Error('No se pudieron leer los recordatorios: ' + (errorConfiguraciones.message || 'error'));
+  }
+
   const lista = filas || [];
+  const { fecha, aEnviar, resumen: conteo } = recordatoriosAVencer({
+    suscripciones: lista,
+    recordatorios: configuraciones || [],
+    ahora: new Date(),
+    zona: ZONA,
+  });
+
   const resumen = {
-    total: lista.length,
+    ...conteo,
+    aEnviar: aEnviar.length,
     aceptadas: 0,
     fallidas: 0,
     borradas: 0,
     detalle: [],
   };
 
-  for (const fila of lista) {
+  const avisados = new Set();
+
+  for (const fila of aEnviar) {
     try {
       const respuesta = await sendNotification(
         { endpoint: fila.endpoint, keys: { p256dh: fila.p256dh_key, auth: fila.auth_key } },
@@ -127,6 +156,7 @@ async function enviarRecordatorios() {
         { TTL: TTL_RECORDATORIO, urgency: URGENCIA_RECORDATORIO }
       );
       resumen.aceptadas += 1;
+      avisados.add(fila.owner_id);
       resumen.detalle.push({ id: fila.id, estado: 'enviada', status: respuesta.statusCode });
     } catch (e) {
       const codigo = e && e.statusCode;
@@ -141,7 +171,39 @@ async function enviarRecordatorios() {
     }
   }
 
+  /* Un envío aceptado por el servicio de push cuenta como el aviso del día para
+     ese usuario, aunque tenga dos navegadores: la fecha se anota una sola vez. */
+  for (const ownerId of avisados) {
+    await marcarEnviado(ownerId, fecha);
+  }
+
   return resumen;
+}
+
+/* Anota en la fila del usuario que hoy ya se le mandó. Si todavía no tiene fila
+   (nunca cambió el recordatorio), se la crea con los valores por defecto: así la
+   próxima corrida la encuentra y no repite el aviso. */
+async function marcarEnviado(ownerId, fecha) {
+  try {
+    const { data, error } = await backend
+      .from('recordatorios')
+      .update({ ultimo_envio: fecha, actualizado_en: new Date().toISOString() })
+      .eq('owner_id', ownerId)
+      .select('owner_id');
+
+    if (error) throw new Error(error.message || 'error');
+
+    if (!data || !data.length) {
+      const alta = await backend
+        .from('recordatorios')
+        .insert({ owner_id: ownerId, activo: true, hora: HORA_POR_DEFECTO, ultimo_envio: fecha });
+      /* Si otra instancia la creó al mismo tiempo, la clave primaria la rechaza:
+         no es un problema, la fila ya está. */
+      if (alta.error) console.error('recordatorio: no se pudo crear la fila', alta.error.message || alta.error);
+    }
+  } catch (e) {
+    console.error('recordatorio: no se pudo anotar el envío de ' + ownerId + ': ' + ((e && e.message) || e));
+  }
 }
 
 /* Reserva el turno antes de mandar. La base acepta el cambio solo si esa

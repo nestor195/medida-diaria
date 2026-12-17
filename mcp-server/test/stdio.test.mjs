@@ -31,6 +31,7 @@ test('el proceso arranca por stdio y publica las herramientas', async () => {
 
   const { tools } = await cliente.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
+    'cambiar_recordatorio',
     'estado_recordatorio',
     'guardar_medicion',
     'leer_mediciones',
