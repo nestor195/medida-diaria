@@ -1,0 +1,31 @@
+{
+  "name": "medida-diaria-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Servidor MCP de Medida Diaria: cada usuario lee y carga sus propias mediciones con su sesión (stdio y función de AWS)",
+  "bin": {
+    "medida-diaria-mcp": "src/index.mjs"
+  },
+  "scripts": {
+    "start": "node src/index.mjs",
+    "http": "node scripts/servidor-http.mjs",
+    "sesion": "node scripts/sesion.mjs",
+    "test": "node --test test/*.test.mjs",
+    "prueba-real": "node test/real-solo-lectura.mjs"
+  },
+  "dependencies": {
+    "@aws-amplifygen3/backend-client-js": "1.0.0",
+    "@aws-sdk/client-dynamodb": "^3.700.0",
+    "@aws-sdk/client-kms": "^3.700.0",
+    "@aws-sdk/lib-dynamodb": "^3.700.0",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "zod": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.5.0"
+  }
+}
