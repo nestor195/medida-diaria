@@ -36,7 +36,21 @@ function json(estado, cuerpo, headers = {}) {
   };
 }
 
-function html(estado, texto) {
+/* Chrome aplica form-action tambien a los redirects que siguen a un POST de
+   formulario. Con "form-action 'self'" el 302 al callback del cliente (por
+   ejemplo http://127.0.0.1:19876/...) queda bloqueado y el boton "Autorizar"
+   parece no hacer nada. Por eso la pantalla de consentimiento suma el origen
+   del redirect_uri ya validado contra el cliente registrado. */
+function origenDe(uri) {
+  try {
+    return new URL(uri).origin;
+  } catch {
+    return '';
+  }
+}
+
+function html(estado, texto, extra = {}) {
+  const formAction = extra.formAction ? " form-action 'self' " + extra.formAction : " form-action 'self'";
   return {
     statusCode: estado,
     headers: {
@@ -44,7 +58,7 @@ function html(estado, texto) {
       'cache-control': 'no-store',
       'x-frame-options': 'DENY',
       'referrer-policy': 'no-referrer',
-      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'",
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline';" + formAction + "; base-uri 'none'",
     },
     body: texto,
   };
@@ -255,7 +269,8 @@ export function crearRouterOauth({
         dominio: dominioDe(redirectUri),
         requestId,
         pideEscritura: pedidos.includes(ALCANCE_ESCRITURA),
-      })
+      }),
+      { formAction: origenDe(redirectUri) }
     );
   }
 
@@ -291,7 +306,8 @@ export function crearRouterOauth({
           requestId,
           pideEscritura: pedido.alcances.includes(ALCANCE_ESCRITURA),
           error: 'Completá el email y la contraseña.',
-        })
+        }),
+        { formAction: origenDe(pedido.redirect_uri) }
       );
     }
 
@@ -307,7 +323,8 @@ export function crearRouterOauth({
           pideEscritura: pedido.alcances.includes(ALCANCE_ESCRITURA),
           error: 'No pudimos entrar con ese email y contraseña. Probá de nuevo.',
           email,
-        })
+        }),
+        { formAction: origenDe(pedido.redirect_uri) }
       );
     }
 
